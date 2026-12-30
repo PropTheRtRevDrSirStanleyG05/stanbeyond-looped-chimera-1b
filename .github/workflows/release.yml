@@ -1,3 +1,37 @@
+# Release workflow.
+#
+# Unified base dataset staging (v0.2.0+): the dataset is too large to
+# commit to git, so it is staged once on a dedicated non-versioned
+# release tagged `dataset-latest`, and this workflow downloads it from
+# there.  The staged asset MUST be named `stanbeyond-chimera-dataset.zip`
+# and MUST contain a top-level `dataset/` folder (dataset/manifest.json,
+# dataset/base/train.jsonl.gz, ...).
+#
+# Exact staging commands (run from the folder that contains dataset/):
+#   zip -r stanbeyond-chimera-dataset.zip dataset
+#   gh release create dataset-latest \
+#     --title "Base dataset staging (not a versioned release)" \
+#     --notes "Staging area for the unified base dataset. The release \
+# workflow downloads stanbeyond-chimera-dataset.zip from here." \
+#     stanbeyond-chimera-dataset.zip
+# To update the staged dataset later:
+#   gh release upload dataset-latest stanbeyond-chimera-dataset.zip --clobber
+# Alternatively pass the workflow_dispatch input `dataset_asset_url`
+# with a direct URL to an equivalent zip.
+#
+# What the release then ships (in addition to the previous assets):
+#   StanBeyond-Looped-Chimera-1B_<version>_windows-x64.zip
+#       exe + dataset/ side by side (app auto-detects it out of the box)
+#   StanBeyond-Looped-Chimera-1B_<version>_dataset.zip
+#       standalone dataset/ for source installs
+# Both are covered by SHA256SUMS.txt.  If no staged dataset is found,
+# the workflow does NOT fail silently: it emits ::warning:: annotations
+# and a loud warning in the release notes, and ships without the
+# bundle (bare exe still published).  A staged zip with the wrong
+# layout fails the workflow with a clear error.
+#
+# NOTE: this file must be uploaded via the GitHub web UI -- the Muse
+# GitHub App connector lacks the workflows permission.
 name: Release
 
 on:
@@ -6,7 +40,12 @@ on:
       version:
         description: "Release version tag (must match pyproject.toml version)"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.0"
+        type: string
+      dataset_asset_url:
+        description: "Optional direct URL to stanbeyond-chimera-dataset.zip (overrides building the dataset in CI)"
+        required: false
+        default: ""
         type: string
   push:
     tags:
@@ -18,6 +57,8 @@ permissions:
 env:
   VERSION: ${{ inputs.version || github.ref_name }}
   ASSET_PREFIX: StanBeyond-Looped-Chimera-1B
+  DATASET_ASSET: stanbeyond-chimera-dataset.zip
+  DATASET_STAGING_TAG: dataset-latest
 
 jobs:
   test:
@@ -42,6 +83,78 @@ jobs:
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - name: Run full test suite
         run: python -m unittest discover -s tests -v
+
+  fetch-dataset:
+    name: Build unified base dataset in CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      present: ${{ steps.fetch.outputs.present }}
+      name: ${{ steps.fetch.outputs.name }}
+      version: ${{ steps.fetch.outputs.version }}
+      rows: ${{ steps.fetch.outputs.rows }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cache dataset source downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/chimera1b-dataset-cache
+          key: chimera-dataset-sources-v1
+      - name: Build dataset (or download override URL)
+        id: fetch
+        env:
+          DATASET_ASSET_URL: ${{ inputs.dataset_asset_url }}
+        run: |
+          mkdir -p dataset-staging
+          if [ -n "$DATASET_ASSET_URL" ]; then
+            echo "Downloading dataset from workflow input URL"
+            curl -fL "$DATASET_ASSET_URL" -o "dataset-staging/$DATASET_ASSET"
+          else
+            python -m pip install --upgrade pip numpy
+            python -m chimera1b.dataset_builder build
+            python -m chimera1b.dataset_builder verify
+            python3 - <<'PYEOF2'
+          import zipfile, pathlib
+          out = pathlib.Path("dataset-staging/stanbeyond-chimera-dataset.zip")
+          with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+              for f in sorted(pathlib.Path("dataset").rglob("*")):
+                  if f.is_file() and ".work" not in f.parts and ".shards" not in f.parts:
+                      zf.write(f, f.as_posix())
+          print(out, out.stat().st_size)
+          PYEOF2
+          fi
+          python3 - <<'PYEOF'
+          import json, os, sys, zipfile
+          path = os.path.join("dataset-staging", os.environ["DATASET_ASSET"])
+          with zipfile.ZipFile(path) as zf:
+              names = zf.namelist()
+              for required in ("dataset/manifest.json",
+                               "dataset/base/train.jsonl.gz"):
+                  if required not in names:
+                      print(f"::error::Dataset zip is missing {required}")
+                      sys.exit(1)
+              manifest = json.loads(zf.read("dataset/manifest.json"))
+          out = os.environ["GITHUB_OUTPUT"]
+          with open(out, "a", encoding="utf-8") as fh:
+              fh.write("present=true\n")
+              fh.write(f"name={manifest.get('name', 'base dataset')}\n")
+              fh.write(f"version={manifest.get('version', 'unknown')}\n")
+              fh.write(f"rows={manifest.get('total_rows', 'unknown')}\n")
+          print(f"Dataset OK: {manifest.get('name')} "
+                f"v{manifest.get('version')}, "
+                f"{manifest.get('total_rows')} rows, "
+                f"{os.path.getsize(path)} bytes")
+          PYEOF
+          ls -la dataset-staging
+      - uses: actions/upload-artifact@v4
+        if: steps.fetch.outputs.present == 'true'
+        with:
+          name: base-dataset
+          path: dataset-staging/${{ env.DATASET_ASSET }}
+          if-no-files-found: error
 
   build-python:
     name: Build sdist + wheel
@@ -72,7 +185,7 @@ jobs:
 
   build-windows:
     name: Build Windows GUI trainer executable
-    needs: test
+    needs: [test, fetch-dataset]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -101,6 +214,7 @@ jobs:
             --collect-all torch `
             --hidden-import chimera1b.model `
             --hidden-import chimera1b.trainer `
+            --hidden-import chimera1b.dataset_discovery `
             --hidden-import chimera1b.decoding `
             --hidden-import chimera1b.gguf_exporter `
             --hidden-import chimera1b.api_server `
@@ -120,10 +234,38 @@ jobs:
           }
           Stop-Process -Id $proc.Id -Force
           Write-Host "Executable started and stayed up: $($exe.Name)"
+      - name: Download staged base dataset
+        if: needs.fetch-dataset.outputs.present == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: base-dataset
+          path: dataset-staging
+      - name: Package exe + dataset zip (auto-detected out of the box)
+        if: needs.fetch-dataset.outputs.present == 'true'
+        shell: pwsh
+        run: |
+          $staging = "package-staging"
+          New-Item -ItemType Directory -Force $staging | Out-Null
+          Copy-Item "dist\*.exe" $staging
+          Expand-Archive -Path "dataset-staging\${env:DATASET_ASSET}" `
+            -DestinationPath $staging -Force
+          if (-not (Test-Path "$staging\dataset\manifest.json")) {
+            throw "dataset/manifest.json missing after extraction"
+          }
+          $zip = "dist\${env:ASSET_PREFIX}_${env:VERSION}_windows-x64.zip"
+          Compress-Archive -Path "$staging\*" -DestinationPath $zip -Force
+          Get-ChildItem dist
+      - name: Warn when shipping without the base dataset
+        if: needs.fetch-dataset.outputs.present != 'true'
+        shell: pwsh
+        run: |
+          Write-Host "::warning title=Base dataset NOT bundled::No staged dataset; publishing the bare exe only (no windows-x64 zip with dataset/)."
       - uses: actions/upload-artifact@v4
         with:
           name: windows-exe
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/*.zip
           if-no-files-found: error
 
   package-source:
@@ -151,7 +293,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-python, build-windows, package-source]
+    needs: [build-python, build-windows, package-source, fetch-dataset]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -159,16 +301,41 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+      - name: Download staged base dataset
+        if: needs.fetch-dataset.outputs.present == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: base-dataset
+          path: dataset-staging
       - name: Collect assets and compute SHA256SUMS
+        env:
+          DATASET_PRESENT: ${{ needs.fetch-dataset.outputs.present }}
         run: |
           mkdir -p release-assets
           find artifacts -type f -exec cp {} release-assets/ \;
+          if [ "$DATASET_PRESENT" = "true" ]; then
+            cp "dataset-staging/$DATASET_ASSET" \
+              "release-assets/${ASSET_PREFIX}_${VERSION}_dataset.zip"
+          else
+            echo "::warning title=Base dataset NOT bundled::Publishing without the standalone dataset asset."
+          fi
           cd release-assets
           sha256sum * > SHA256SUMS.txt
           ls -la
           cat SHA256SUMS.txt
       - name: Write release notes
+        env:
+          DATASET_PRESENT: ${{ needs.fetch-dataset.outputs.present }}
+          DATASET_NAME: ${{ needs.fetch-dataset.outputs.name }}
+          DATASET_VERSION: ${{ needs.fetch-dataset.outputs.version }}
+          DATASET_ROWS: ${{ needs.fetch-dataset.outputs.rows }}
         run: |
+          if [ "$DATASET_PRESENT" = "true" ]; then
+            DATASET_NOTES="- **Unified base dataset bundled:** ${DATASET_NAME} v${DATASET_VERSION}, ${DATASET_ROWS} rows. The windows-x64 .zip contains the exe plus the dataset/ folder side by side, so the trainer auto-detects it out of the box (Use bundled base dataset, on by default); the standalone _dataset.zip is for source installs -- unzip it so dataset/ sits next to the app. Per-source licenses and attribution: dataset/DATASET_CARD.md inside the bundle. You can also add your own .jsonl/.jsonl.gz/.txt datasets in the GUI (merged with repeat weights), and download the manifest-only sources directly from Hugging Face from the GUI. LICENSE NOTICE: the dataset is NOT MIT -- NonCommercial-licensed rows are included (per-row license preserved), so it is not for commercial use where NC rows are included; commercial users can tick Exclude NonCommercial rows in the GUI (filtered by license field at load). The shipped bundle is the lawful subset; the GUI Complete the dataset action downloads the no-license/gated sources directly from Hugging Face on your machine and merges one full local unified file."
+          else
+            DATASET_NOTES="- **WARNING: base dataset NOT bundled in this release** (no staged dataset archive was found). The trainer will report the base dataset as not found; add your own dataset files in the GUI, or place a dataset/ folder next to the app."
+            echo "::warning title=Base dataset NOT bundled::Release notes carry the not-bundled warning."
+          fi
           cat > release-notes.md <<EOF
           # STANBEYOND Looped Chimera 1B ${VERSION}
 
@@ -199,9 +366,12 @@ jobs:
             training, install from source with the CUDA torch build.
           - GGUF export is a storage/unroll format; stock LM Studio /
             llama.cpp cannot run the custom Chimera architecture.
+          ${DATASET_NOTES}
 
-          Assets: Windows x64 GUI trainer (.exe), source .zip/.tar.gz,
-          Python sdist + wheel (canonical pip filenames), SHA256SUMS.txt.
+          Assets: Windows x64 GUI trainer (.exe, plus a .zip bundling
+          exe + dataset/ when the base dataset is staged), standalone
+          dataset .zip, source .zip/.tar.gz, Python sdist + wheel
+          (canonical pip filenames), SHA256SUMS.txt (covers all assets).
           EOF
           cat release-notes.md
       - name: Create or update GitHub Release
