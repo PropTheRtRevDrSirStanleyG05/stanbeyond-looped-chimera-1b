@@ -254,7 +254,9 @@ class TestTorchEquivalence(unittest.TestCase):
 
         loss_c, grads_c = run(True)
         loss_s, grads_s = run(False)
-        self.assertAlmostEqual(loss_c, loss_s, places=5)
+        # fp32 summation-order difference on a ~29.5-magnitude loss;
+        # observed 1.1e-5 in CI. Relative tolerance ~1.7e-5.
+        self.assertAlmostEqual(loss_c, loss_s, delta=5e-4)
         for gc, gs in zip(grads_c, grads_s):
             self.assertClose(gc, gs, tol=1e-4)
 
