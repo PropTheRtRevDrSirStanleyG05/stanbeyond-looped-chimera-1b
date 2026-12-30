@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stanbeyond-looped-chimera-1b"
+version = "0.1.0"
+description = "STANBEYOND Looped Chimera 1B: slightly-over-1B fully recurrent Chimera MoE, adaptively looped, with Pseudo-AI deterministic runtime"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+train = ["torch>=2.2", "bitsandbytes>=0.43"]
+
+[project.scripts]
+chimera1b-trainer-gui = "chimera1b.trainer_gui:main"
+chimera1b-api = "chimera1b.api_server:main"
+
+[tool.setuptools]
+packages = ["chimera1b"]

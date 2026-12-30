@@ -1,0 +1,8 @@
+# Pure-Python core (config/tokenizer/pseudo_runtime) needs only the stdlib.
+# numpy: GGUF export tensor conversion.
+numpy>=1.24
+# Training / model execution (install the CUDA build for an RTX 3070 from
+# https://pytorch.org/get-started/locally/ ; CPU build suffices for tests):
+torch>=2.2
+# 8-bit (paged) AdamW for 8GB training; trainer falls back with a warning:
+bitsandbytes>=0.43; sys_platform != "darwin"

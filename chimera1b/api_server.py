@@ -1,0 +1,189 @@
+"""OpenAI-compatible API server for the Looped Chimera engine (stdlib only).
+
+This repo's engine is the full runtime (stock GGUF runtimes cannot execute
+Chimera recurrent tensors or pause for Pseudo-AI tools), so it exposes the
+familiar OpenAI surface:
+
+    GET  /v1/models
+    POST /v1/chat/completions   {"model": ..., "messages": [...], ...}
+
+Honest status: with no checkpoint loaded the server still runs and answers
+/v1/models, but chat completions return HTTP 503 explaining that no trained
+weights are loaded -- this repo ships architecture + training code, not
+weights.  Pass ``--checkpoint path.pt`` (requires torch) to serve a trained
+model through the Pseudo-AI runtime: pre-loop perception/retrieval, looped
+generation, mid-loop tool tags, post-loop finalize/verify.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable, Optional
+
+from .pseudo_runtime import PseudoRuntime
+from .tokenizer import ByteHexTokenizer
+
+MODEL_ID = "stanbeyond-looped-chimera-1b"
+
+
+class Engine:
+    """Generation backend.  ``generate_fn(prompt, max_tokens) -> text`` is
+    injectable for tests; the default with a checkpoint uses torch."""
+
+    def __init__(self, checkpoint: Optional[str] = None,
+                 generate_fn: Optional[Callable[[str, int], str]] = None):
+        self.checkpoint = checkpoint
+        self.generate_fn = generate_fn
+        self.runtime = PseudoRuntime()
+        self.tokenizer = ByteHexTokenizer()
+        self._model = None
+        if checkpoint and generate_fn is None:
+            self._load(checkpoint)
+
+    @property
+    def ready(self) -> bool:
+        return self.generate_fn is not None or self._model is not None
+
+    def _load(self, checkpoint: str) -> None:
+        import torch
+        from .config import ChimeraConfig
+        from .model import LoopedChimera
+        data = torch.load(checkpoint, map_location="cpu")
+        cfg = ChimeraConfig.from_dict(data.get("model_config", {}))
+        self._model = LoopedChimera(cfg)
+        self._model.load_state_dict(data["state_dict"])
+        self._model.eval()
+        if torch.cuda.is_available():
+            self._model.cuda()
+
+    def _generate_torch(self, prompt: str, max_tokens: int,
+                        suggested_loops: int) -> str:
+        import torch
+        from .decoding import generate
+        from .tokenizer import EOS
+        device = next(self._model.parameters()).device
+        ids = torch.tensor([self.tokenizer.encode(prompt, add_bos=True)],
+                           device=device)
+        out_ids = generate(self._model, ids, max_new_tokens=max_tokens,
+                           n_passes=suggested_loops, adaptive=False,
+                           eos_id=EOS)
+        return self.tokenizer.decode(out_ids)
+
+    def chat(self, messages: list[dict], max_tokens: int = 512) -> dict:
+        """Full Pseudo-AI path around one generation.  Raises
+        ``RuntimeError`` with a clear message when no weights are loaded."""
+        if not self.ready:
+            raise RuntimeError(
+                "no trained weights loaded: this repo ships architecture + "
+                "training/export code, not a trained model. Train with "
+                "trainer_gui.py, then serve with --checkpoint.")
+        prompt = "\n".join(
+            f"<{m.get('role', 'user')}>{m.get('content', '')}"
+            for m in messages) + "\n<assistant>"
+        user_text = messages[-1].get("content", "") if messages else ""
+        perception, context = self.runtime.pre_loop_context(user_text)
+        if context:
+            prompt = context + "\n" + prompt
+        if self.generate_fn is not None:
+            draft = self.generate_fn(prompt, max_tokens)
+        else:
+            draft = self._generate_torch(prompt, max_tokens,
+                                         perception.suggested_loops)
+        # Mid-loop tool tags + post-loop central executive.
+        final, report = self.runtime.finalize([draft])
+        return {"content": final, "perception": {
+                    "intent": perception.intent,
+                    "suggested_loops": perception.suggested_loops},
+                "verification": report}
+
+
+def handle_request(engine: Engine, method: str, path: str,
+                   body: Optional[dict]) -> tuple[int, dict]:
+    """Pure request routing (unit-testable without sockets)."""
+    if method == "GET" and path.rstrip("/") in ("/v1/models", "/models"):
+        return 200, {"object": "list", "data": [{
+            "id": MODEL_ID, "object": "model", "owned_by": "STANBEYOND",
+            "ready": engine.ready}]}
+    if method == "POST" and path.rstrip("/").endswith("/chat/completions"):
+        body = body or {}
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return 400, {"error": {"message": "messages[] required",
+                                   "type": "invalid_request"}}
+        try:
+            result = engine.chat(messages,
+                                 max_tokens=int(body.get("max_tokens", 512)))
+        except RuntimeError as exc:
+            return 503, {"error": {"message": str(exc),
+                                   "type": "model_not_loaded"}}
+        return 200, {
+            "id": f"chatcmpl-{uuid.uuid4().hex[:24]}",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": body.get("model", MODEL_ID),
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant",
+                            "content": result["content"]},
+                "finish_reason": "stop",
+            }],
+            "chimera": {"perception": result["perception"],
+                        "verification": result["verification"]},
+        }
+    return 404, {"error": {"message": f"unknown route {method} {path}",
+                           "type": "not_found"}}
+
+
+def make_handler(engine: Engine):
+    class Handler(BaseHTTPRequestHandler):
+        def _reply(self, status: int, payload: dict) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):  # noqa: N802 - http.server API
+            status, payload = handle_request(engine, "GET", self.path, None)
+            self._reply(status, payload)
+
+        def do_POST(self):  # noqa: N802
+            length = int(self.headers.get("Content-Length", 0))
+            raw = self.rfile.read(length) if length else b"{}"
+            try:
+                body = json.loads(raw or b"{}")
+            except json.JSONDecodeError:
+                self._reply(400, {"error": {"message": "invalid JSON"}})
+                return
+            status, payload = handle_request(engine, "POST", self.path, body)
+            self._reply(status, payload)
+
+        def log_message(self, *args):  # keep stdout clean
+            pass
+
+    return Handler
+
+
+def main() -> None:  # pragma: no cover - long-running server
+    parser = argparse.ArgumentParser(
+        description="STANBEYOND Looped Chimera 1B OpenAI-compatible server")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--checkpoint", default=None,
+                        help="trained .pt checkpoint (omit to run the "
+                             "honest no-weights stub)")
+    args = parser.parse_args()
+    engine = Engine(checkpoint=args.checkpoint)
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(engine))
+    print(f"Serving {MODEL_ID} on http://{args.host}:{args.port}/v1 "
+          f"(weights loaded: {engine.ready})")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
