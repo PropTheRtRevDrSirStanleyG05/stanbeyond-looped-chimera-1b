@@ -72,7 +72,7 @@ BUCKETS = ("reasoning_code", "reverse_engineering", "game_dev",
 
 
 class RateLimitError(RuntimeError):
-    """HTTP 429: hard stop, never retried through another route."""
+    """HTTP 429 persisted through all backoff retries."""
 
 
 class FetchError(RuntimeError):
@@ -80,13 +80,13 @@ class FetchError(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
-# HTTP helpers (serial, small delay, backoff; 429 is a hard stop)
+# HTTP helpers (serial, paced, Retry-After-aware 429 backoff)
 # ---------------------------------------------------------------------------
 
 _last_request_at = 0.0
 
 
-def _throttle(min_interval: float = 0.12) -> None:
+def _throttle(min_interval: float = 0.35) -> None:
     global _last_request_at
     now = time.monotonic()
     wait = _last_request_at + min_interval - now
@@ -95,7 +95,18 @@ def _throttle(min_interval: float = 0.12) -> None:
     _last_request_at = time.monotonic()
 
 
-def http_get(url: str, *, timeout: int = 120, retries: int = 4) -> bytes:
+def _retry_after_seconds(exc, attempt: int) -> float:
+    """Retry-After header if present, else exponential backoff with cap."""
+    try:
+        header = exc.headers.get("Retry-After") if exc.headers else None
+        if header:
+            return min(600.0, max(5.0, float(header)))
+    except (TypeError, ValueError):
+        pass
+    return min(300.0, 30.0 * (2.0 ** attempt))
+
+
+def http_get(url: str, *, timeout: int = 120, retries: int = 8) -> bytes:
     last: Exception | None = None
     for attempt in range(retries):
         _throttle()
@@ -105,7 +116,16 @@ def http_get(url: str, *, timeout: int = 120, retries: int = 4) -> bytes:
                 return resp.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 429:
-                raise RateLimitError(f"HTTP 429 from {url}; hard stop") from exc
+                if attempt == retries - 1:
+                    raise RateLimitError(
+                        f"HTTP 429 from {url} after {retries} attempts") from exc
+                wait = _retry_after_seconds(exc, attempt)
+                print(f"[http] 429 from {url.split('?')[0]}; "
+                      f"backing off {wait:.0f}s (attempt {attempt + 1}/{retries})",
+                      flush=True)
+                time.sleep(wait)
+                last = exc
+                continue
             if exc.code in (401, 403, 404, 422, 501):
                 raise FetchError(f"HTTP {exc.code} for {url}") from exc
             last = exc
@@ -139,7 +159,7 @@ def download_to_cache(url: str, cache_dir: Path, name: str) -> Path:
                 fh.write(chunk)
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
-            raise RateLimitError(f"HTTP 429 from {url}; hard stop") from exc
+            raise RateLimitError(f"HTTP 429 downloading {url}") from exc
         raise FetchError(f"HTTP {exc.code} for {url}") from exc
     tmp.replace(dest)
     marker.write_text("ok\n")

@@ -1,6 +1,7 @@
 """Dataset builder tests: pure stdlib, no network."""
 import json
 import random
+import unittest
 from pathlib import Path
 
 from chimera1b.dataset_builder import (
@@ -226,3 +227,30 @@ def test_fim_examples():
         assert "<fim_suffix>" in ex["prompt"]
         assert ex["prompt"].endswith("<fim_middle>")
         assert ex["completion"].strip()
+
+
+class TestHttp429Backoff(unittest.TestCase):
+    def test_429_retries_with_retry_after_then_succeeds(self):
+        import io, urllib.error
+        from unittest import mock
+        from chimera1b import dataset_builder as db
+
+        calls = {"n": 0}
+
+        class Resp(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake_open(req, timeout=None):
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise urllib.error.HTTPError(
+                    req.full_url, 429, "rate limited",
+                    {"Retry-After": "5"}, None)
+            return Resp(b"ok")
+
+        with mock.patch.object(db.urllib.request, "urlopen", fake_open), \
+                mock.patch.object(db.time, "sleep", lambda s: None), \
+                mock.patch.object(db, "_throttle", lambda: None):
+            self.assertEqual(db.http_get("https://example.invalid/x"), b"ok")
+        self.assertEqual(calls["n"], 3)
