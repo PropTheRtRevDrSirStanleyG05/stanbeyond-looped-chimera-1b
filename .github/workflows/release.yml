@@ -1,0 +1,222 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version tag (must match pyproject.toml version)"
+        required: true
+        default: "v0.1.0"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  VERSION: ${{ inputs.version || github.ref_name }}
+  ASSET_PREFIX: StanBeyond-Looped-Chimera-1B
+
+jobs:
+  test:
+    name: Test gate (CPU torch, incl. chunkwise equivalence)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate version format
+        run: |
+          if ! echo "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-.+][0-9A-Za-z.-]+)?$'; then
+            echo "::error::Version '$VERSION' is not a vX.Y.Z tag"
+            exit 1
+          fi
+          echo "Releasing $VERSION"
+      - name: Install dependencies (CPU torch)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Run full test suite
+        run: python -m unittest discover -s tests -v
+
+  build-python:
+    name: Build sdist + wheel
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check version matches pyproject.toml
+        run: |
+          PYPROJECT_VERSION=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          if [ "v$PYPROJECT_VERSION" != "$VERSION" ]; then
+            echo "::error::Release version $VERSION does not match pyproject.toml version v$PYPROJECT_VERSION -- bump pyproject.toml (and chimera1b/__init__.py) first"
+            exit 1
+          fi
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --sdist --wheel --outdir dist
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-dist
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows GUI trainer executable
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies (CPU torch + PyInstaller)
+        # CPU PyTorch is bundled so the executable is standalone and the
+        # GUI/training pipeline runs without a Python install.  It will
+        # NOT use an NVIDIA GPU -- for RTX 3070 CUDA training, install
+        # from source with the CUDA torch build (see README).  Bundling
+        # CUDA torch would exceed GitHub's 2 GiB release-asset limit.
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy pyinstaller
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Build executable with PyInstaller
+        shell: pwsh
+        run: |
+          $name = "${env:ASSET_PREFIX}_${env:VERSION}_windows-x64"
+          python -m PyInstaller --onefile --windowed --name $name `
+            --add-data "README.md;." `
+            --add-data "LICENSE;." `
+            --add-data "docs;docs" `
+            --collect-all torch `
+            --hidden-import chimera1b.model `
+            --hidden-import chimera1b.trainer `
+            --hidden-import chimera1b.decoding `
+            --hidden-import chimera1b.gguf_exporter `
+            --hidden-import chimera1b.api_server `
+            --hidden-import chimera1b.kernels `
+            --exclude-module bitsandbytes `
+            trainer_gui_entry.py
+          Get-ChildItem dist
+      - name: Smoke test executable starts (GUI stays up)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "dist\*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "No executable produced" }
+          $proc = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 20
+          if ($proc.HasExited) {
+            throw "Executable exited during startup with code $($proc.ExitCode)"
+          }
+          Stop-Process -Id $proc.Id -Force
+          Write-Host "Executable started and stayed up: $($exe.Name)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/*.exe
+          if-no-files-found: error
+
+  package-source:
+    name: Package source archives
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Create source zip and tarball
+        run: |
+          mkdir -p dist
+          PREFIX="${ASSET_PREFIX}_${VERSION}_source"
+          git archive --format=zip --prefix="${PREFIX}/" \
+            -o "dist/${ASSET_PREFIX}_${VERSION}_source.zip" HEAD
+          git archive --format=tar.gz --prefix="${PREFIX}/" \
+            -o "dist/${ASSET_PREFIX}_${VERSION}_source.tar.gz" HEAD
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-archives
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-python, build-windows, package-source]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Collect assets and compute SHA256SUMS
+        run: |
+          mkdir -p release-assets
+          find artifacts -type f -exec cp {} release-assets/ \;
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -la
+          cat SHA256SUMS.txt
+      - name: Write release notes
+        run: |
+          cat > release-notes.md <<EOF
+          # STANBEYOND Looped Chimera 1B ${VERSION}
+
+          Architecture + training/export code. **No trained weights ship
+          with this release, and no capability equivalence to 4B-27B
+          models is claimed or proven** -- those figures from the design
+          thread are targets/hypotheses to test once a model is trained.
+
+          - Stored parameters: **1,084,335,907** (~1.084B, slightly over
+            1B, definitively under 2B); active per text sweep:
+            **532,257,571** (~532M). Six unique macro-blocks looped
+            8 (easy) to 24-32 (hard) passes with ACT halting.
+          - All nine Chimera components, sparse MoE (1 shared + 8 routed,
+            top-2), encoder-free multimodality, one NoPE sparse-attention
+            layer with a fixed 512-slot KV ring buffer (infinite
+            streaming context, finite effective recall), full Pseudo-AI
+            runtime minus its former 100M reasoning core.
+          - **Chunkwise kernels:** Gated DeltaNet and TTT-E2E via the WY
+            triangular-solve form, LIV diagonal recurrence and RMA linear
+            attention via semiseparable decay-masked chunkwise forms --
+            mathematically equivalent to the sequential scans (outputs,
+            final states, and gradients asserted in tests; NumPy
+            reference + PyTorch mirror). State Matrix, TITANS, and ROSA
+            remain sequential by necessity (nonlinear/symbolic state
+            semantics). Pure PyTorch chunkwise, no Triton claim.
+          - Windows executable bundles CPU PyTorch so the trainer GUI runs
+            standalone; it does not use an NVIDIA GPU. For RTX 3070 CUDA
+            training, install from source with the CUDA torch build.
+          - GGUF export is a storage/unroll format; stock LM Studio /
+            llama.cpp cannot run the custom Chimera architecture.
+
+          Assets: Windows x64 GUI trainer (.exe), source .zip/.tar.gz,
+          Python sdist + wheel (canonical pip filenames), SHA256SUMS.txt.
+          EOF
+          cat release-notes.md
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            gh release edit "$VERSION" \
+              --title "STANBEYOND Looped Chimera 1B $VERSION" \
+              --notes-file release-notes.md
+          else
+            gh release create "$VERSION" \
+              --target "$GITHUB_SHA" \
+              --title "STANBEYOND Looped Chimera 1B $VERSION" \
+              --notes-file release-notes.md
+          fi
+          gh release upload "$VERSION" release-assets/* --clobber
+          gh release view "$VERSION"

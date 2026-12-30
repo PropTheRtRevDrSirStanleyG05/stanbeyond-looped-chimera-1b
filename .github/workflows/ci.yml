@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test (CPU torch, incl. chunkwise equivalence)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies (CPU torch)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install numpy
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Run full test suite
+        # Includes: config/accounting, tokenizer, Pseudo-AI runtime,
+        # decoding/GGUF/API, torch model smoke on the tiny test fixture,
+        # and chunkwise-vs-sequential equivalence (forward + gradients,
+        # kernel- and branch-level) in tests/test_chunkwise_kernels.py.
+        run: python -m unittest discover -s tests -v
