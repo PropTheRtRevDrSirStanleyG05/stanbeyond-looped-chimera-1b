@@ -1,25 +1,34 @@
 """Training for Looped Chimera 1B on an 8GB card (RTX 3070 class).
 
-Recipe (from the design thread): bf16, gradient checkpointing, 8-bit AdamW
-(bitsandbytes when available, plain AdamW fallback with a loud warning),
-truncated BPTT over chunks with recurrent state carried (detached) between
-chunks, train at 8-16 loop passes with sequence length 2048-4096, and
-distillation from teacher records + execution-verified traces.  Combined
-loss: LM (or distillation KL) + JEPA aux + ACT ponder cost.  Router
-balancing is auxiliary-loss-free (bias controller), so there is no router
-loss term by design.
+Recipe: pure bf16 (no fp32 master copy -- fp32 master + grads alone
+would exceed 8GB), truncated BPTT over chunks with recurrent state
+carried detached between chunks, train at 8-16 loop passes, seq
+2048-4096, distillation from teacher records + execution-verified
+traces.  Combined loss: chunked-CE LM + JEPA aux + ACT ponder cost.
+Router balancing is auxiliary-loss-free (bias controller), so there is
+no router loss term by design.
 
-Memory honesty (1.084B stored / 1.075B trainable params): this trainer
-uses *pure bf16* weights and gradients (no fp32 master copy -- an fp32
-master + fp32 grads alone would exceed 8GB).  bf16 weights 2.17GB + bf16
-grads 2.17GB + 8-bit Adam states 2.15GB = 6.49GB resident before
-activations, which is borderline on 8GB; the default optimizer is
-therefore bitsandbytes *Paged*AdamW8bit, which pages optimizer state to
-CPU RAM under memory pressure, bringing the steady resident total to
-~4.3GB + checkpointed activations (~0.6-1.0GB at seq 2048, micro-batch 1,
-12 passes) + CUDA context/fragmentation (~0.5GB) ~= 5.4-5.8GB.  Full
-arithmetic in docs/ARCHITECTURE.md.  The trainer reports measured peak
-VRAM rather than promising a number.
+Memory axes (chimera1b/optimizers.py, checkpointing.py, losses.py):
+
+* Update rule: ``adamw8bit`` (bitsandbytes PagedAdamW8bit standard;
+  per-tensor int8 Adam in fused mode) | ``galore`` | ``apollo``
+  (low-rank projected Adam state) | ``lomo`` (legacy SGD rule).
+* Execution: standard step vs LOMO fused-backward (``fused_backward``:
+  per-parameter grad hook updates in place and frees ``.grad``; the
+  gradient buffer is never resident).  Orthogonal: galore+lomo and
+  apollo+lomo are the lowest-VRAM Adam-family combos.
+* Activation checkpointing: ``none`` | ``gpu`` | ``cpu_offload``
+  (boundary activations in CPU RAM, reloaded for backward recompute).
+* Fused chunked cross-entropy by default; optional Liger-Kernel fused
+  linear CE behind a flag with clean fallback.
+
+Default combo for Stanley's RTX 3070: GaLore rank 128 + CPU-offloaded
+activation checkpoints + chunked CE, standard execution (keeps global
+grad clipping and gradient accumulation in VRAM): estimated resident
+~5.92GB (computed in optimizers.vram_accounting, asserted in tests).
+Galore+fused drops that to ~3.79GB at the cost of per-layer-only
+clipping and CPU-RAM gradient accumulation buffers.  The trainer
+reports measured peak VRAM rather than promising a number.
 
 Dataset format: JSONL, one record per line:
   {"text": "..."}                                  plain LM
@@ -53,6 +62,8 @@ except ImportError:  # pragma: no cover
     _HAS_TORCH = False
 
 from .config import ChimeraConfig
+from .optimizers import (ACTIVATION_CHECKPOINT_MODES, OPTIMIZER_STRATEGIES,
+                         vram_accounting)
 from .tokenizer import ByteHexTokenizer, EOS
 
 
@@ -70,15 +81,89 @@ class TrainConfig:
     warmup_steps: int = 200
     max_steps: int = 10000
     weight_decay: float = 0.1
-    grad_clip: float = 1.0
+    grad_clip: float = 1.0         # global clip (standard execution);
+                                   # per-layer clip in fused mode
     bf16: bool = True
-    gradient_checkpointing: bool = True
-    eight_bit_adam: bool = True
+    # --- memory axes (see module docstring) ---
+    optimizer: str = "galore"      # adamw8bit | galore | apollo | lomo
+    fused_backward: bool = False   # LOMO fused-backward execution
+    low_rank_rank: int = 128       # GaLore/APOLLO projection rank
+    update_proj_gap: int = 200     # SVD basis refresh, optimizer steps
+    lomo_momentum: float = 0.0     # SGD rule (optimizer="lomo") only
+    activation_checkpoint: str = "cpu_offload"  # none | gpu | cpu_offload
+    use_chunked_ce: bool = True
+    ce_chunk_size: int = 1024
+    ce_z_loss_weight: float = 0.0
+    logit_softcap: float = 0.0
+    use_liger: bool = False
+    # Legacy fields, kept for compatibility: gradient_checkpointing maps
+    # to activation_checkpoint gpu/none when explicitly set;
+    # eight_bit_adam must agree with optimizer when explicitly set.
+    gradient_checkpointing: Optional[bool] = None
+    eight_bit_adam: Optional[bool] = None
     tbptt_chunk: int = 512         # truncated BPTT chunk length
     verified_upweight: float = 2.0
     seed: int = 0
     save_every: int = 500
     log_every: int = 10
+
+    def __post_init__(self) -> None:
+        if self.optimizer not in OPTIMIZER_STRATEGIES:
+            raise ValueError(
+                f"optimizer must be one of {OPTIMIZER_STRATEGIES}, "
+                f"got {self.optimizer!r}")
+        if self.activation_checkpoint not in ACTIVATION_CHECKPOINT_MODES:
+            raise ValueError(
+                f"activation_checkpoint must be one of "
+                f"{ACTIVATION_CHECKPOINT_MODES}, "
+                f"got {self.activation_checkpoint!r}")
+        if self.low_rank_rank <= 0:
+            raise ValueError("low_rank_rank must be positive")
+        if self.update_proj_gap <= 0:
+            raise ValueError("update_proj_gap must be positive")
+        if self.ce_chunk_size <= 0:
+            raise ValueError("ce_chunk_size must be positive")
+        if self.optimizer == "lomo":
+            # Legacy name = SGD rule; fused execution is implied.
+            self.fused_backward = True
+        if self.eight_bit_adam is not None:
+            if self.eight_bit_adam and self.optimizer != "adamw8bit":
+                raise ValueError(
+                    "eight_bit_adam=True conflicts with "
+                    f"optimizer={self.optimizer!r}; set "
+                    "optimizer='adamw8bit' or drop eight_bit_adam")
+            if not self.eight_bit_adam and self.optimizer == "adamw8bit":
+                raise ValueError(
+                    "eight_bit_adam=False conflicts with "
+                    "optimizer='adamw8bit'; pick galore/apollo/lomo")
+        if self.gradient_checkpointing is not None:
+            mapped = "gpu" if self.gradient_checkpointing else "none"
+            if mapped != self.activation_checkpoint and \
+                    self.activation_checkpoint != "cpu_offload":
+                raise ValueError(
+                    "gradient_checkpointing conflicts with "
+                    f"activation_checkpoint={self.activation_checkpoint!r}")
+            if self.activation_checkpoint == "cpu_offload" and \
+                    not self.gradient_checkpointing:
+                raise ValueError(
+                    "gradient_checkpointing=False conflicts with "
+                    "activation_checkpoint='cpu_offload'")
+            if self.activation_checkpoint != "cpu_offload":
+                self.activation_checkpoint = mapped
+
+    @property
+    def fused(self) -> bool:
+        return self.fused_backward or self.optimizer == "lomo"
+
+    def vram_estimate(self, model_cfg: Optional[ChimeraConfig] = None
+                      ) -> dict:
+        return vram_accounting(
+            model_cfg, optimizer=self.optimizer, rank=self.low_rank_rank,
+            fused_backward=self.fused,
+            activation_checkpoint=self.activation_checkpoint,
+            micro_batch=self.micro_batch, seq_len=self.seq_len,
+            tbptt_chunk=self.tbptt_chunk, loop_passes=self.loop_passes,
+            lomo_momentum=self.lomo_momentum)
 
 
 def chunk_ranges(seq_len: int, chunk: int) -> list[tuple[int, int]]:
@@ -163,19 +248,45 @@ def pack_sequences(records: list[dict], tokenizer: ByteHexTokenizer,
 
 
 def make_optimizer(model, cfg: TrainConfig):
-    """8-bit AdamW via bitsandbytes when available; otherwise AdamW with a
-    printed warning (memory will be higher -- see module docstring)."""
-    params = [p for p in model.parameters() if p.requires_grad]
-    if cfg.eight_bit_adam:
-        try:
-            import bitsandbytes as bnb
-            return bnb.optim.PagedAdamW8bit(
-                params, lr=cfg.learning_rate,
-                weight_decay=cfg.weight_decay), "paged_adamw8bit"
-        except ImportError:
-            print("[trainer] WARNING: bitsandbytes not installed; falling "
-                  "back to torch AdamW (optimizer state ~8 bytes/param "
-                  "instead of ~2). Install bitsandbytes for 8GB training.")
+    """Build the optimizer for the configured update-rule x execution
+    axes.  Returns (optimizer, display_name).  Fused execution returns a
+    FusedBackwardOptimizer (begin_step/set_lr/finish_step lifecycle);
+    standard execution returns a torch.optim.Optimizer."""
+    from .optimizers import (ApolloOptimizer, FusedBackwardOptimizer,
+                             GaLoreOptimizer)
+    named = [(n, p) for n, p in model.named_parameters()
+             if p.requires_grad]
+    rule_kwargs = dict(rank=cfg.low_rank_rank,
+                       update_proj_gap=cfg.update_proj_gap,
+                       weight_decay=cfg.weight_decay,
+                       momentum=cfg.lomo_momentum)
+    if cfg.fused:
+        fused = FusedBackwardOptimizer(
+            named, rule=cfg.optimizer, lr=cfg.learning_rate,
+            per_layer_clip=cfg.grad_clip, **rule_kwargs)
+        label = cfg.optimizer if cfg.optimizer == "lomo" \
+            else f"{cfg.optimizer}+lomo"
+        return fused, label
+    if cfg.optimizer == "galore":
+        return GaLoreOptimizer(named, lr=cfg.learning_rate,
+                               **{k: v for k, v in rule_kwargs.items()
+                                  if k != "momentum"}), "galore"
+    if cfg.optimizer == "apollo":
+        return ApolloOptimizer(named, lr=cfg.learning_rate,
+                               **{k: v for k, v in rule_kwargs.items()
+                                  if k != "momentum"}), "apollo"
+    # adamw8bit, standard execution
+    params = [p for _n, p in named]
+    try:
+        import bitsandbytes as bnb
+        return bnb.optim.PagedAdamW8bit(
+            params, lr=cfg.learning_rate,
+            weight_decay=cfg.weight_decay), "paged_adamw8bit"
+    except ImportError:
+        print("[trainer] WARNING: bitsandbytes not installed; falling "
+              "back to torch AdamW (optimizer state ~8 bytes/param "
+              "instead of ~2). Install bitsandbytes for 8GB training, "
+              "or use galore/apollo which need no extra dependency.")
     return torch.optim.AdamW(params, lr=cfg.learning_rate,
                              weight_decay=cfg.weight_decay,
                              betas=(0.9, 0.95)), "adamw"
@@ -222,8 +333,13 @@ class Trainer:
         if self.cfg.bf16 and self.device == "cuda":
             # Pure-bf16 training: no fp32 master weights (see docstring).
             self.model = self.model.to(torch.bfloat16)
-        self.model.gradient_checkpointing = \
-            self.cfg.gradient_checkpointing
+        self.model.activation_checkpoint = \
+            self.cfg.activation_checkpoint
+        self.model.use_chunked_ce = self.cfg.use_chunked_ce
+        self.model.ce_chunk_size = self.cfg.ce_chunk_size
+        self.model.ce_z_loss_weight = self.cfg.ce_z_loss_weight
+        self.model.logit_softcap = self.cfg.logit_softcap
+        self.model.use_liger = self.cfg.use_liger
         self.tokenizer = ByteHexTokenizer()
 
     def _batch(self, sequences, index: int):
@@ -249,12 +365,24 @@ class Trainer:
         seq_index = 0
         history: list[dict] = []
         started = time.time()
+        n_chunks = len(chunk_ranges(cfg.seq_len, cfg.tbptt_chunk))
+        estimate = cfg.vram_estimate(self.model_cfg)
+        self.on_log({"event": "vram_estimate", "optimizer": opt_name,
+                     "estimated_resident_gb":
+                         estimate["total_resident_gb"]})
         while step < cfg.max_steps and not self.should_stop():
             lr = lr_at_step(step, cfg)
-            for group in optimizer.param_groups:
-                group["lr"] = lr
+            if cfg.fused:
+                # LR schedule advances once per optimizer step; hooks
+                # apply updates during the backwards below.
+                optimizer.set_lr(lr)
+                optimizer.begin_step(
+                    expected_backwards=cfg.grad_accum * n_chunks)
+            else:
+                for group in optimizer.param_groups:
+                    group["lr"] = lr
+                optimizer.zero_grad(set_to_none=True)
             accum_loss = accum_lm = accum_jepa = accum_ponder = 0.0
-            optimizer.zero_grad(set_to_none=True)
             for _ in range(cfg.grad_accum):
                 ids, labels = self._batch(sequences, seq_index)
                 seq_index += cfg.micro_batch
@@ -276,7 +404,7 @@ class Trainer:
                             else cfg.loop_passes,
                             adaptive=cfg.adaptive_loops,
                             states=states, labels=chunk_labels,
-                            return_aux=True)
+                            return_aux=True, return_logits=False)
                     states = _detach_states(out["states"])
                     loss = out["loss"] / cfg.grad_accum / max(
                         1, len(chunk_ranges(cfg.seq_len, cfg.tbptt_chunk)))
@@ -294,9 +422,18 @@ class Trainer:
                             if "aux" in chunk_loss else None
                         if loads is not None:
                             block.moe.update_biases(loads)
-            grad_norm = torch.nn.utils.clip_grad_norm_(
-                self.model.parameters(), cfg.grad_clip)
-            optimizer.step()
+            if cfg.fused:
+                # No global clip (grads already freed; per-layer clip
+                # ran in the hook) and no step() -- updates happened
+                # during backward.  finish_step flushes partial
+                # accumulation and decays gradless parameters.
+                fused_stats = optimizer.finish_step()
+                grad_norm = float("nan")
+            else:
+                grad_norm = torch.nn.utils.clip_grad_norm_(
+                    self.model.parameters(), cfg.grad_clip)
+                optimizer.step()
+                fused_stats = None
             self.model.update_jepa_ema()
             step += 1
             denom = cfg.grad_accum * len(
@@ -308,8 +445,13 @@ class Trainer:
                 "ponder": accum_ponder / denom,
                 "lr": lr, "grad_norm": float(grad_norm),
                 "optimizer": opt_name, "device": self.device,
+                "activation_checkpoint": cfg.activation_checkpoint,
+                "estimated_resident_gb":
+                    estimate["total_resident_gb"],
                 "elapsed_s": time.time() - started,
             }
+            if fused_stats is not None:
+                metrics["fused_updated"] = fused_stats["updated"]
             if self.device == "cuda":
                 metrics["vram_gb"] = torch.cuda.max_memory_allocated() / 1e9
             history.append(metrics)

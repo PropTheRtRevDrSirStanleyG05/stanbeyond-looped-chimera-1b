@@ -225,38 +225,122 @@ release test gate.
 
 ## 7. Training on 8GB (RTX 3070)
 
-Windows Tkinter GUI (dataset picker, loop count, context, start/stop,
-loss/VRAM display; headless-safe import). Recipe: pure bf16, gradient
-checkpointing, paged 8-bit AdamW (bitsandbytes; plain AdamW fallback with
-a loud warning), truncated BPTT (512-token chunks, state carried detached),
-train at 8–16 loop passes, seq 2048–4096, distillation from teacher records
-+ execution-verified traces (upweighted), combined loss
-LM + 0.1·JEPA + ponder. No router loss (aux-loss-free by design).
+Windows Tkinter GUI (dataset picker, loop count, context, optimizer
+dropdown + LOMO fused-backward checkbox, rank, activation-checkpoint
+mode, chunked-CE/Liger checkboxes, live estimated-resident-VRAM display,
+start/stop, loss/VRAM display; headless-safe import). Recipe: pure bf16
+(no fp32 master copy — fp32 master + grads alone would be ~8.6GB),
+truncated BPTT (512-token chunks, state carried detached), train at
+8–16 loop passes, seq 2048–4096, distillation from teacher records +
+execution-verified traces (upweighted), combined loss chunked-CE LM +
+0.1·JEPA + ponder. No router loss (aux-loss-free by design).
 
-### VRAM arithmetic at 1.084B stored / 1.075B trainable
+### Memory axes (orthogonal)
 
-| Item | Bytes/param | GB |
-|---|---:|---:|
-| bf16 weights (stored) | 2 | 2.17 |
-| bf16 gradients (trainable) | 2 | 2.15 |
-| 8-bit AdamW states (2× int8, if resident) | 2 | 2.15 |
-| **Subtotal, optimizer resident** | | **6.47** |
-| Activations, checkpointed (seq 2048, micro-batch 1, 12 passes) | — | ~0.6–1.0 |
-| CUDA context + fragmentation | — | ~0.5 |
-| **Total, optimizer resident** | | **~7.6–8.0 (borderline)** |
-| **Total, paged optimizer (default)** | optimizer pages to CPU RAM | **~5.4–5.8** |
+**Update rule** (`optimizer`): `adamw8bit` | `galore` | `apollo` |
+`lomo` (legacy SGD rule). **Execution** (`fused_backward`): standard
+step vs LOMO fused-backward. The axes compose: galore+lomo and
+apollo+lomo are first-class — the grad hook projects/scales the one
+parameter's gradient, Adam-steps in low-rank space, applies in place,
+frees `.grad`. Optimizer state stays low-rank *and* the gradient buffer
+is never resident. Fused and standard share the identical
+per-parameter update code, so equivalence is exact up to floating-point
+order (asserted in tests for galore and apollo); SVD basis refresh is
+counted in optimizer steps, not hook calls.
 
-Notes: pure-bf16 training (no fp32 master copy) is mandatory at this size
-on 8GB — fp32 master + fp32 grads alone would be ~8.6GB. Checkpointed
-activation estimate: block-boundary tensors for 12 passes × 6 blocks ×
-2048 × 1536 × 2B ≈ 0.45GB plus one block's recompute peak. Seq 4096 or
-16 passes roughly doubles the activation term; keep micro-batch 1 and use
-gradient accumulation. These are estimates — the trainer reports measured
-peak VRAM (`torch.cuda.max_memory_allocated`) every log step. Training
-throughput, not just memory, is a real constraint: four of nine branches
-now run chunkwise parallel forms (§6), but State Matrix/TITANS/ROSA
-remain sequential scans and end-to-end tokens/sec on the 3070 is
-unmeasured until run there.
+- **GaLore** (`optimizers.py`, own PyTorch implementation, no new
+  dependency): eligible 2D matrices (min dim > rank, numel ≥ 65536,
+  excluding embeddings/ROSA table/router/gates — hashed/symbol rows
+  gain nothing from low-rank projection) project gradients to rank
+  `r` (default 128) via SVD (randomized `pca_lowrank` for large
+  matrices), refresh every `update_proj_gap=200` steps with moments
+  carried into the new basis approximately. Adam moments fp32 in
+  projected space; bases stored bf16. Non-eligible params: fp32 AdamW.
+  Cost: SVD/range-finder per eligible matrix at refresh — in fused
+  mode that spike lands inside backward, per parameter.
+- **APOLLO**: same low-rank Adam state plus channel-wise scaling
+  `||G_channel|| / ||approx_G_channel||` (clipped [0.1, 10]) applied
+  to the back-projected update. Documented deviation: the paper
+  derives its factor from an auxiliary low-rank approximation of the
+  update; here it is computed directly from gradient vs
+  reconstructed-gradient channel norms. Mechanism is the paper's,
+  estimator is a faithful simplification.
+- **LOMO fused-backward**: post-accumulate-grad hook per parameter;
+  update in place, `.grad = None` immediately. Global-norm clipping is
+  impossible (gradients are freed before all exist) — per-parameter
+  norm clipping runs in the hook instead. Gradient accumulation is
+  supported via per-parameter CPU fp32 accumulation buffers until the
+  step's last backward: VRAM win preserved, CPU RAM cost ~4.3GB at
+  this size (documented, not hidden); `expected_backwards=1` needs no
+  buffer. LR schedule advances once per optimizer step. Tied embedding
+  hooks once; frozen/EMA tensors get no hook; gradless parameters
+  (inactive experts) get decoupled weight decay in `finish_step`.
+  `optimizer="lomo"` is the original SGD rule (optional momentum,
+  whose bf16 state costs 2.15GB if enabled — off by default).
+  Fused adamw8bit uses own blockwise int8 moments (sqrt-domain v;
+  per-tensor quantization diverges and is not used); standard
+  adamw8bit prefers bitsandbytes PagedAdamW8bit.
+- **Activation checkpointing** (`checkpointing.py`): `none` | `gpu`
+  (torch recompute checkpoint) | `cpu_offload` (custom checkpoint:
+  segment-boundary tensors to pinned CPU RAM in forward, reloaded for
+  backward recompute; recurrent state is part of the boundary, ROSA
+  history deep-copied so recompute cannot double-append, RNG saved/
+  restored). Applied per macro-block loop pass. Tradeoff: ~230MB/step
+  of PCIe traffic at 12 passes × 6 blocks × 512-token chunk (~20ms/step
+  serialized at PCIe 3.0 x16 effective rates, less overlapped) in
+  exchange for residency headroom. Throughput on the 3070 is
+  **unmeasured**; no speedup claimed.
+- **Fused chunked cross-entropy** (`losses.py`, default): custom
+  autograd Function, sequence-chunked, exact vs `F.cross_entropy`
+  including ignore_index (forward + gradient asserted), optional
+  z-loss / logit softcapping with correct derivatives. Honesty: vocab
+  is 640, so full logits were already small — this caps peak and
+  future-proofs larger vocab; it is not where the 8GB win comes from.
+  Trainer passes `return_logits=False` so full logits never
+  materialize. **Liger-Kernel** is optional behind `use_liger=False`:
+  fused linear CE only (the op that genuinely maps; RMSNorm/SwiGLU
+  kernels are not wired — custom norm, routed-expert masking), clean
+  fallback with a printed warning. Triton-based: RTX 3070 (sm_86)
+  supported on Linux; Windows needs community triton-windows, not
+  guaranteed — the Windows GUI works without it. Never a hard
+  dependency.
+
+### Resident VRAM by combo (computed, asserted in tests)
+
+Weights/gradients/optimizer/projection bytes are exact derivations
+from `parameter_shapes()` in `optimizers.py` (bf16 weights/grads;
+GaLore/APOLLO fp32 projected moments + bf16 bases + fp32 AdamW for
+non-eligible; fused gradient = largest single parameter, vision
+projection 1536×6912). Activations are a labeled estimate (formula in
+`_activation_estimate_bytes`: one TBPTT chunk of 512, micro-batch 1,
+12 passes; boundary + one-segment recompute model) and CUDA
+context/fragmentation is a labeled 0.50GB allowance. Trainer reports
+measured peak VRAM every log step.
+
+| Combo (cpu_offload ckpt unless noted) | Weights | Grads | Opt state | Proj | Act~ | Total~ |
+|---|---:|---:|---:|---:|---:|---:|
+| adamw8bit standard (resident; paged lowers steady state) | 2.17 | 2.15 | 2.15 | 0 | 0.07 | **7.04 GB** |
+| **galore rank128 standard (default)** | 2.17 | 2.15 | 0.93 | 0.10 | 0.07 | **5.92 GB** |
+| galore rank256 standard | 2.17 | 2.15 | 1.74 | 0.21 | 0.07 | **6.84 GB** |
+| apollo rank128 standard | 2.17 | 2.15 | 0.93 | 0.10 | 0.07 | **5.92 GB** |
+| **galore+lomo rank128** | 2.17 | 0.02 | 0.93 | 0.10 | 0.07 | **3.79 GB** |
+| **apollo+lomo rank128** | 2.17 | 0.02 | 0.93 | 0.10 | 0.07 | **3.79 GB** |
+| adamw8bit+lomo | 2.17 | 0.02 | 2.15 | 0 | 0.07 | **4.91 GB** |
+| lomo (SGD, no momentum) | 2.17 | 0.02 | 0 | 0 | 0.07 | **2.76 GB** |
+| galore rank128, gpu checkpoints | 2.17 | 2.15 | 0.93 | 0.10 | 0.18 | **6.04 GB** |
+| galore rank128, no checkpoints | 2.17 | 2.15 | 0.93 | 0.10 | 4.51 | **10.36 GB** |
+
+(Totals include the 0.50GB CUDA allowance.) Recommended default:
+**GaLore rank 128 + CPU-offloaded checkpoints + chunked CE, standard
+execution** (~5.92GB estimated, keeps global clipping and in-VRAM
+accumulation). For maximum headroom (bigger chunk/passes):
+**galore+lomo** (~3.79GB) at the cost of per-layer-only clipping,
+CPU-RAM accumulation buffers, and SVD refresh spikes inside backward.
+Seq 4096 / 16 passes roughly scale the activation term; keep
+micro-batch 1 and use gradient accumulation. Training throughput
+remains a real constraint: State Matrix/TITANS/ROSA are sequential
+scans (§6) and end-to-end tokens/sec on the 3070 is unmeasured until
+run there.
 
 ## 8. GGUF export
 

@@ -1,9 +1,14 @@
 """Windows training GUI (Tkinter, standard library only).
 
 No terminal required: dataset picker, loop count, context length,
-start/stop, live loss/VRAM display.  Importing this module never requires a
-display -- tkinter is imported inside ``main()`` and the controller logic
-(validation, metric formatting) is pure Python and unit-tested headless.
+optimizer dropdown (adamw8bit / galore / apollo / lomo) + "LOMO
+fused-backward" checkbox (orthogonal execution axis -- galore+lomo is
+the lowest-VRAM Adam combo), low-rank rank, activation-checkpoint mode
+dropdown, chunked-CE/Liger checkboxes, live estimated-resident-VRAM
+display that updates with selections, start/stop, live loss/VRAM.
+Importing this module never requires a display -- tkinter is imported
+inside ``main()`` and the controller logic (validation, metric
+formatting, VRAM estimate) is pure Python and unit-tested headless.
 
 Run:  python -m chimera1b.trainer_gui
 """
@@ -15,6 +20,7 @@ import threading
 from dataclasses import dataclass
 from typing import Optional
 
+from .optimizers import ACTIVATION_CHECKPOINT_MODES, OPTIMIZER_STRATEGIES
 from .trainer import TrainConfig
 
 
@@ -28,6 +34,12 @@ class GuiSettings:
     learning_rate: float = 3e-4
     micro_batch: int = 1
     grad_accum: int = 16
+    optimizer: str = "galore"
+    fused_backward: bool = False   # LOMO fused-backward checkbox
+    low_rank_rank: int = 128
+    activation_checkpoint: str = "cpu_offload"
+    use_chunked_ce: bool = True
+    use_liger: bool = False
 
     def validate(self) -> list[str]:
         """Human-readable problems; empty list means ready to train."""
@@ -47,14 +59,43 @@ class GuiSettings:
             problems.append("Learning rate looks wrong (try 0.0003).")
         if self.micro_batch < 1 or self.grad_accum < 1:
             problems.append("Batch sizes must be at least 1.")
+        if self.optimizer not in OPTIMIZER_STRATEGIES:
+            problems.append(
+                f"Optimizer should be one of {OPTIMIZER_STRATEGIES}.")
+        if self.activation_checkpoint not in ACTIVATION_CHECKPOINT_MODES:
+            problems.append(
+                "Activation checkpoint should be one of "
+                f"{ACTIVATION_CHECKPOINT_MODES}.")
+        if self.low_rank_rank not in (64, 128, 256):
+            problems.append("Low-rank rank should be 64/128/256.")
         return problems
+
+    def vram_estimate_text(self) -> str:
+        """Estimated resident VRAM for current selections (computed,
+        see optimizers.vram_accounting).  Headless-safe."""
+        try:
+            estimate = self.to_train_config().vram_estimate()
+        except ValueError as exc:
+            return f"VRAM estimate unavailable: {exc}"
+        label = self.optimizer + (
+            "+lomo" if self.fused_backward
+            and self.optimizer != "lomo" else "")
+        return (f"Estimated resident VRAM ({label}, "
+                f"{self.activation_checkpoint} checkpoints): "
+                f"~{estimate['total_resident_gb']:.2f} GB of 8 GB")
 
     def to_train_config(self) -> TrainConfig:
         return TrainConfig(
             dataset_path=self.dataset_path, output_dir=self.output_dir,
             seq_len=self.seq_len, micro_batch=self.micro_batch,
             grad_accum=self.grad_accum, loop_passes=self.loop_passes,
-            learning_rate=self.learning_rate, max_steps=self.max_steps)
+            learning_rate=self.learning_rate, max_steps=self.max_steps,
+            optimizer=self.optimizer,
+            fused_backward=self.fused_backward,
+            low_rank_rank=self.low_rank_rank,
+            activation_checkpoint=self.activation_checkpoint,
+            use_chunked_ce=self.use_chunked_ce,
+            use_liger=self.use_liger)
 
 
 def format_metrics(metrics: dict) -> str:
@@ -120,7 +161,7 @@ def main() -> None:  # pragma: no cover - requires a display
     controller = TrainingController()
     root = tk.Tk()
     root.title("STANBEYOND Looped Chimera 1B - Trainer")
-    root.geometry("640x480")
+    root.geometry("680x640")
 
     dataset_var = tk.StringVar()
     output_var = tk.StringVar(value="checkpoints")
@@ -128,6 +169,32 @@ def main() -> None:  # pragma: no cover - requires a display
     seq_var = tk.IntVar(value=2048)
     steps_var = tk.IntVar(value=10000)
     lr_var = tk.StringVar(value="0.0003")
+    optimizer_var = tk.StringVar(value="galore")
+    fused_var = tk.BooleanVar(value=False)
+    rank_var = tk.IntVar(value=128)
+    ckpt_var = tk.StringVar(value="cpu_offload")
+    chunked_ce_var = tk.BooleanVar(value=True)
+    liger_var = tk.BooleanVar(value=False)
+    vram_var = tk.StringVar()
+
+    def current_settings() -> GuiSettings:
+        try:
+            lr = float(lr_var.get())
+        except ValueError:
+            lr = 3e-4
+        return GuiSettings(
+            dataset_path=dataset_var.get(), output_dir=output_var.get(),
+            loop_passes=int(loops_var.get()), seq_len=int(seq_var.get()),
+            max_steps=int(steps_var.get()), learning_rate=lr,
+            optimizer=optimizer_var.get(),
+            fused_backward=bool(fused_var.get()),
+            low_rank_rank=int(rank_var.get()),
+            activation_checkpoint=ckpt_var.get(),
+            use_chunked_ce=bool(chunked_ce_var.get()),
+            use_liger=bool(liger_var.get()))
+
+    def refresh_vram(*_args) -> None:
+        vram_var.set(current_settings().vram_estimate_text())
 
     frame = ttk.Frame(root, padding=12)
     frame.pack(fill="both", expand=True)
@@ -164,13 +231,47 @@ def main() -> None:  # pragma: no cover - requires a display
     ttk.Entry(frame, textvariable=lr_var, width=12).grid(
         row=5, column=1, sticky="w")
 
+    ttk.Label(frame, text="Optimizer:").grid(
+        row=6, column=0, sticky="w")
+    ttk.Combobox(frame, textvariable=optimizer_var, state="readonly",
+                 values=list(OPTIMIZER_STRATEGIES), width=14).grid(
+                     row=6, column=1, sticky="w")
+    ttk.Checkbutton(
+        frame, text="LOMO fused-backward (free grads in backward)",
+        variable=fused_var).grid(row=6, column=2, sticky="w")
+
+    ttk.Label(frame, text="Low-rank rank (galore/apollo):").grid(
+        row=7, column=0, sticky="w")
+    ttk.Combobox(frame, textvariable=rank_var, state="readonly",
+                 values=[64, 128, 256], width=8).grid(
+                     row=7, column=1, sticky="w")
+
+    ttk.Label(frame, text="Activation checkpoints:").grid(
+        row=8, column=0, sticky="w")
+    ttk.Combobox(frame, textvariable=ckpt_var, state="readonly",
+                 values=list(ACTIVATION_CHECKPOINT_MODES), width=14).grid(
+                     row=8, column=1, sticky="w")
+    ttk.Checkbutton(frame, text="Chunked cross-entropy",
+                    variable=chunked_ce_var).grid(
+                        row=8, column=2, sticky="w")
+    ttk.Checkbutton(
+        frame, text="Liger-Kernel fused CE (optional, Linux/Triton)",
+        variable=liger_var).grid(row=9, column=1, sticky="w")
+
+    ttk.Label(frame, textvariable=vram_var, wraplength=640).grid(
+        row=10, column=0, columnspan=3, sticky="w", pady=4)
+    for var in (optimizer_var, fused_var, rank_var, ckpt_var, seq_var,
+                loops_var):
+        var.trace_add("write", refresh_vram)
+    refresh_vram()
+
     status = tk.StringVar(value="Idle. No trained weights ship with this "
                                 "repo -- training creates them.")
-    ttk.Label(frame, textvariable=status, wraplength=600).grid(
-        row=7, column=0, columnspan=3, sticky="w", pady=8)
+    ttk.Label(frame, textvariable=status, wraplength=640).grid(
+        row=12, column=0, columnspan=3, sticky="w", pady=8)
 
-    log = tk.Text(frame, height=12, width=76, state="disabled")
-    log.grid(row=8, column=0, columnspan=3, sticky="ew")
+    log = tk.Text(frame, height=10, width=80, state="disabled")
+    log.grid(row=13, column=0, columnspan=3, sticky="ew")
 
     def append_log(line: str) -> None:
         log.configure(state="normal")
@@ -184,10 +285,8 @@ def main() -> None:  # pragma: no cover - requires a display
         except ValueError:
             messagebox.showerror("Trainer", "Learning rate is not a number.")
             return
-        settings = GuiSettings(
-            dataset_path=dataset_var.get(), output_dir=output_var.get(),
-            loop_passes=int(loops_var.get()), seq_len=int(seq_var.get()),
-            max_steps=int(steps_var.get()), learning_rate=lr)
+        settings = current_settings()
+        settings.learning_rate = lr
         problems = controller.start(settings)
         if problems:
             messagebox.showerror("Trainer", "\n".join(problems))
@@ -196,11 +295,11 @@ def main() -> None:  # pragma: no cover - requires a display
             append_log("Training started.")
 
     ttk.Button(frame, text="Start training", command=on_start).grid(
-        row=6, column=1, sticky="w", pady=6)
+        row=11, column=1, sticky="w", pady=6)
     ttk.Button(frame, text="Stop",
                command=lambda: (controller.stop(),
                                 status.set("Stopping after this step..."))
-               ).grid(row=6, column=2, sticky="w", pady=6)
+               ).grid(row=11, column=2, sticky="w", pady=6)
 
     last_step = [0]
 

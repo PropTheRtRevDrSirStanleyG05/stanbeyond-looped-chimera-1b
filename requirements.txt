@@ -4,5 +4,10 @@ numpy>=1.24
 # Training / model execution (install the CUDA build for an RTX 3070 from
 # https://pytorch.org/get-started/locally/ ; CPU build suffices for tests):
 torch>=2.2
-# 8-bit (paged) AdamW for 8GB training; trainer falls back with a warning:
+# 8-bit (paged) AdamW for 8GB training; trainer falls back with a warning.
+# GaLore/APOLLO/LOMO need no extra dependency (own PyTorch implementations):
 bitsandbytes>=0.43; sys_platform != "darwin"
+# OPTIONAL: Liger-Kernel fused linear cross-entropy (use_liger flag).
+# Triton-based: RTX 3070 supported on Linux; Windows needs community
+# triton-windows and is not guaranteed -- trainer falls back cleanly.
+# liger-kernel

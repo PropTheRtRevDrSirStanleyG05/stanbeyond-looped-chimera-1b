@@ -128,6 +128,16 @@ class ChimeraConfig:
     jepa_loss_weight: float = 0.1
     router_balance_weight: float = 0.0  # aux-loss-free: bias rule, no loss
 
+    # Fused chunked cross-entropy (compute only -- no parameters; see
+    # chimera1b/losses.py).  Chunked CE is the default LM loss path;
+    # z-loss / logit softcapping default off.  use_liger is opt-in and
+    # falls back cleanly when liger_kernel/CUDA are unavailable.
+    use_chunked_ce: bool = True
+    ce_chunk_size: int = 1024
+    ce_z_loss_weight: float = 0.0
+    logit_softcap: float = 0.0      # 0 = off
+    use_liger: bool = False
+
     def __post_init__(self) -> None:
         assert self.ring_sink_slots + self.ring_sliding_slots \
             + self.ring_landmark_slots == self.ring_slots, \
@@ -136,6 +146,7 @@ class ChimeraConfig:
         assert self.loop_min <= self.loop_max <= self.loop_embed_steps
         assert self.attn_q_heads % self.attn_kv_heads == 0, "GQA grouping"
         assert self.chunk_size > 0, "chunk_size must be positive"
+        assert self.ce_chunk_size > 0, "ce_chunk_size must be positive"
 
     # -- derived sizes -----------------------------------------------------
     @property

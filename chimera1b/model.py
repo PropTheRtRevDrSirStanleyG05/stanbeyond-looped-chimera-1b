@@ -49,10 +49,26 @@ except ImportError:  # pragma: no cover - exercised only without torch
     F = None  # type: ignore
     _HAS_TORCH = False
 
+from .checkpointing import checkpoint_segment
 from .config import ChimeraConfig, parameter_accounting
 from .kernels import (chunkwise_delta_rule, chunkwise_diagonal_recurrence,
                       chunkwise_linear_attention)
+from .losses import chunked_cross_entropy
 from .pseudo_runtime import RingBufferSlots
+
+
+def _block_output_selector(path) -> bool:
+    """Which MacroBlock output leaves are differentiable under
+    CPU-offloaded checkpointing: x (0), new recurrent state (1), halt
+    prob (2), and the JEPA aux loss.  Other aux tensors (expert loads,
+    surprise, router scores, branch weights) are detached diagnostics
+    by design and must not acquire a grad_fn."""
+    if not path:
+        return True
+    if path[0] in (0, 1, 2):
+        return True
+    return path[0] == 3 and len(path) > 1 and \
+        str(path[1]).endswith("jepa.jepa_loss")
 
 
 def _use_chunkwise(cfg: ChimeraConfig, seq_len: int) -> bool:
@@ -759,7 +775,23 @@ if _HAS_TORCH:
             # projection, no Conformer, no extra positional encoding.
             self.audio_proj = _lin(cfg.audio_frame_samples, cfg.d_model)
             self.audio_norm = RMSNorm(cfg.d_model)
-            self.gradient_checkpointing = False
+            # Activation checkpointing: "none" | "gpu" | "cpu_offload"
+            # (see chimera1b/checkpointing.py).  Trainer sets this.
+            self.activation_checkpoint = "none"
+            # Loss settings (trainer may override per run).
+            self.use_chunked_ce = cfg.use_chunked_ce
+            self.ce_chunk_size = cfg.ce_chunk_size
+            self.ce_z_loss_weight = cfg.ce_z_loss_weight
+            self.logit_softcap = cfg.logit_softcap
+            self.use_liger = cfg.use_liger
+
+        @property
+        def gradient_checkpointing(self) -> bool:
+            return self.activation_checkpoint != "none"
+
+        @gradient_checkpointing.setter
+        def gradient_checkpointing(self, enabled: bool) -> None:
+            self.activation_checkpoint = "gpu" if enabled else "none"
 
         # -- multimodal input embeddings ----------------------------------
         def embed_image(self, image):
@@ -799,10 +831,11 @@ if _HAS_TORCH:
             new_states = []
             for i, block in enumerate(self.blocks):
                 state = states[i] if states else None
-                if self.gradient_checkpointing and self.training:
-                    x, new_state, halt, aux = torch.utils.checkpoint.checkpoint(
+                if self.activation_checkpoint != "none" and self.training:
+                    x, new_state, halt, aux = checkpoint_segment(
                         block, x, anchor, loop_emb, state, ctx,
-                        use_reentrant=False)
+                        mode=self.activation_checkpoint,
+                        output_selector=_block_output_selector)
                 else:
                     x, new_state, halt, aux = block(
                         x, anchor, loop_emb, state, ctx)
@@ -815,7 +848,8 @@ if _HAS_TORCH:
 
         def forward(self, input_ids=None, *, inputs_embeds=None,
                     n_passes: Optional[int] = None, adaptive: bool = False,
-                    states=None, labels=None, return_aux: bool = False):
+                    states=None, labels=None, return_aux: bool = False,
+                    return_logits: bool = True):
             cfg = self.cfg
             if inputs_embeds is None:
                 if input_ids is None:
@@ -870,7 +904,10 @@ if _HAS_TORCH:
                         torch.maximum(surprise, value)
             x = self.attention(x, surprise=surprise)
             hidden = self.final_norm(x)
-            logits = F.linear(hidden, self.embedding.weight)  # tied head
+            # Training passes return_logits=False so chunked CE never
+            # materializes full [B*T, vocab] logits at all.
+            logits = F.linear(hidden, self.embedding.weight) \
+                if return_logits or not self.use_chunked_ce else None
 
             result = {"logits": logits, "hidden": hidden, "states": states,
                       "passes_used": passes_used,
@@ -880,9 +917,21 @@ if _HAS_TORCH:
             result["jepa_loss"] = torch.stack(jepa_losses).mean() \
                 if jepa_losses else x.new_zeros(())
             if labels is not None:
-                lm_loss = F.cross_entropy(
-                    logits[:, :-1].reshape(-1, cfg.vocab_size),
-                    labels[:, 1:].reshape(-1), ignore_index=-100)
+                if self.use_chunked_ce:
+                    # Fused chunked CE from hidden states: no full
+                    # [B*T, vocab] logits or logits gradient (losses.py)
+                    # when the caller also passes return_logits=False.
+                    lm_loss = chunked_cross_entropy(
+                        hidden[:, :-1], self.embedding.weight,
+                        labels[:, 1:], chunk_size=self.ce_chunk_size,
+                        ignore_index=-100,
+                        z_loss_weight=self.ce_z_loss_weight,
+                        softcap=self.logit_softcap or None,
+                        use_liger=self.use_liger)
+                else:
+                    lm_loss = F.cross_entropy(
+                        logits[:, :-1].reshape(-1, cfg.vocab_size),
+                        labels[:, 1:].reshape(-1), ignore_index=-100)
                 result["lm_loss"] = lm_loss
                 result["loss"] = lm_loss \
                     + cfg.jepa_loss_weight * result["jepa_loss"] \

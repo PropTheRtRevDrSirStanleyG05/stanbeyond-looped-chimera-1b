@@ -17,7 +17,7 @@ from .config import ChimeraConfig, parameter_accounting, tiny_test_fixture
 from .tokenizer import ByteHexTokenizer
 from .pseudo_runtime import PseudoRuntime
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = [
     "ChimeraConfig", "parameter_accounting", "tiny_test_fixture",
     "ByteHexTokenizer", "PseudoRuntime", "__version__",

@@ -99,10 +99,24 @@ python -m chimera1b            # or: python -m chimera1b.trainer_gui
 
 Pick a `.jsonl` dataset (`{"text": ...}` or `{"prompt": ..., "completion":
 ...}` per line; `"verified": true` marks execution-verified traces), set
-loop passes (train at 8–16) and context (2048–4096), press Start. The
-recipe is sized for an 8GB RTX 3070: pure bf16 weights/gradients, paged
-8-bit AdamW, gradient checkpointing, truncated BPTT. VRAM arithmetic is in
-docs/ARCHITECTURE.md.
+loop passes (train at 8–16) and context (2048–4096), press Start.
+
+**8GB training memory axes** (optimizer dropdown + LOMO checkbox in the
+GUI, live VRAM estimate): update rule `adamw8bit` | `galore` | `apollo`
+| `lomo`, orthogonal to execution — standard step vs LOMO fused-backward
+(per-parameter grad hook updates in place and frees `.grad`, so the
+gradient buffer is never resident; galore+lomo and apollo+lomo are
+first-class). Plus CPU-offloaded activation checkpoints and fused
+chunked cross-entropy (optional Liger-Kernel fused CE behind a flag,
+clean fallback — Triton/Windows caveats in docs). Estimated resident
+VRAM at micro-batch 1 / 12 passes, computed from parameter shapes and
+asserted in tests: default **GaLore rank-128 + CPU-offload checkpoints
+~5.92GB**; **galore+lomo ~3.79GB**; plain LOMO SGD ~2.76GB; resident
+8-bit AdamW ~7.04GB. Full comparison table and tradeoffs (SVD refresh
+cost, APOLLO estimator deviation, per-layer-only clipping in fused
+mode, PCIe offload cost, small-vocab chunked-CE honesty) are in
+docs/ARCHITECTURE.md §7. No throughput/speedup numbers are claimed
+until measured on the target GPU.
 
 Serving (OpenAI-compatible; without a checkpoint it honestly returns 503
 for chat — no weights, no pretending):
@@ -130,7 +144,11 @@ chimera1b/
   tokenizer.py      byte/hex/FIM/tool-tag vocabulary, lossless round-trip
   pseudo_runtime.py calculator, BM25, e-graph, intervals, masks, executive
   decoding.py       self-speculative, DoLa contrastive, latent, MeZO
-  trainer.py        8GB training recipe (bf16, paged 8-bit AdamW, TBPTT)
+  optimizers.py     GaLore/APOLLO low-rank Adam, LOMO fused-backward
+                    execution (orthogonal axes), exact VRAM accounting
+  checkpointing.py  activation checkpoints: none / gpu / cpu_offload
+  losses.py         fused chunked cross-entropy + optional Liger CE
+  trainer.py        8GB training recipe (bf16, TBPTT, memory axes)
   trainer_gui.py    Tkinter GUI (headless-safe import)
   gguf_exporter.py  unroll + GGUF writer + llama-quantize wrapper
   api_server.py     OpenAI-compatible server (stdlib only)
