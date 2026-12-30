@@ -9,16 +9,19 @@ this package, and no capability equivalence to larger models is claimed;
 those figures from the design thread are targets/hypotheses to test once
 trained.  See README.md and docs/ARCHITECTURE.md.
 
-Pure-Python surface (no torch needed): config, tokenizer, pseudo_runtime.
+Pure-Python surface (no torch needed): config, tokenizer, pseudo_runtime,
+dataset_discovery (unified base dataset auto-detection, v0.2.0).
 Torch surface (lazy): model, trainer, decoding generation.
 """
 
 from .config import ChimeraConfig, parameter_accounting, tiny_test_fixture
 from .tokenizer import ByteHexTokenizer
 from .pseudo_runtime import PseudoRuntime
+from .dataset_discovery import DatasetDiscovery, discover as discover_dataset
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 __all__ = [
     "ChimeraConfig", "parameter_accounting", "tiny_test_fixture",
-    "ByteHexTokenizer", "PseudoRuntime", "__version__",
+    "ByteHexTokenizer", "PseudoRuntime", "DatasetDiscovery",
+    "discover_dataset", "__version__",
 ]

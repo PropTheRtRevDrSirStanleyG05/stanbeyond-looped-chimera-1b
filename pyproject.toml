@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stanbeyond-looped-chimera-1b"
-version = "0.1.1"
+version = "0.2.0"
 description = "STANBEYOND Looped Chimera 1B: slightly-over-1B fully recurrent Chimera MoE, adaptively looped, with Pseudo-AI deterministic runtime"
 readme = "README.md"
 license = { text = "MIT" }
@@ -13,6 +13,9 @@ dependencies = ["numpy>=1.24"]
 
 [project.optional-dependencies]
 train = ["torch>=2.2", "bitsandbytes>=0.43"]
+# Optional: faster manifest-only dataset downloads (the app falls back
+# to the HF datasets-server rows API over stdlib urllib without it).
+dataset-download = ["huggingface_hub", "datasets"]
 liger = ["liger-kernel"]  # optional fused CE; see requirements.txt caveats
 
 [project.scripts]

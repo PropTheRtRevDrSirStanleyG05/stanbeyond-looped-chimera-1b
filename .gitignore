@@ -10,3 +10,9 @@ checkpoints/
 *.gguf
 *.npz
 .pytest_cache/
+
+# dataset bulk (ships as release asset; sample/manifest/card stay in repo)
+dataset/base/
+dataset/*.zip
+dataset/.work/
+dataset/.shards/

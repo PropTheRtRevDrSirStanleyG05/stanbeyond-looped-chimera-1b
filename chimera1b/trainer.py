@@ -30,7 +30,8 @@ Galore+fused drops that to ~3.79GB at the cost of per-layer-only
 clipping and CPU-RAM gradient accumulation buffers.  The trainer
 reports measured peak VRAM rather than promising a number.
 
-Dataset format: JSONL, one record per line:
+Dataset format: JSONL (optionally gzipped, ``.jsonl.gz``), one record
+per line; plain ``.txt`` files load as blank-line-separated paragraphs:
   {"text": "..."}                                  plain LM
   {"prompt": "...", "completion": "..."}           masked prompt
   {"text": "...", "teacher_topk": [[id, logp],...]} distillation (optional,
@@ -40,10 +41,28 @@ Dataset format: JSONL, one record per line:
                                                     true are upweighted)
 Execution-verified traces are just records whose tool results were checked
 by the Pseudo-AI runtime before inclusion; ``verified`` flags them.
+
+Unified base dataset (v0.2.0): by default (``use_base_dataset=True``)
+the bundled base dataset is auto-discovered (see
+chimera1b/dataset_discovery.py for the search order) and merged with
+the legacy ``dataset_path`` file and any ``extra_dataset_paths``, each
+with a repeat weight (``base_dataset_weight`` /
+``extra_dataset_weights``).  ``dataset_path`` alone still works exactly
+as before when no base dataset is present or the flag is off.
+NonCommercial-licensed rows are included by default (per-row
+``license`` preserved; the bundled dataset as a whole is not MIT / not
+for commercial use where NC rows are included) --
+``exclude_noncommercial=True`` filters them out by license field at
+load time.  Multimodal rows (``image_ref``/``audio_ref``) train on
+their text part
+(prompt/completion or text); the media file is not required and its
+absence never crashes loading -- rows with no text part at all are
+skipped at packing time and counted in the load report.
 """
 
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import os
@@ -69,7 +88,21 @@ from .tokenizer import ByteHexTokenizer, EOS
 
 @dataclass
 class TrainConfig:
-    dataset_path: str = ""
+    dataset_path: str = ""          # legacy single user dataset file
+    # --- unified base dataset + mixing (v0.2.0) ---
+    use_base_dataset: bool = True   # auto-discover + merge base dataset
+    base_dataset_dir: str = ""      # explicit base dir (skips search)
+    base_dataset_weight: float = 1.0
+    extra_dataset_paths: list = field(default_factory=list)
+    # Repeat weights parallel to extra_dataset_paths (missing entries
+    # default to 1.0): integer part duplicates, fractional part is a
+    # seeded sample without replacement; weight < 1 subsamples.
+    extra_dataset_weights: list = field(default_factory=list)
+    # Drop rows whose per-row license is NonCommercial (CC-BY-NC* etc.)
+    # at load time, across all sources.  Default include: NC rows are
+    # part of the bundled dataset, which is therefore not MIT / not
+    # for commercial use where NC rows are included.
+    exclude_noncommercial: bool = False
     output_dir: str = "checkpoints"
     seq_len: int = 2048
     micro_batch: int = 1
@@ -123,6 +156,14 @@ class TrainConfig:
             raise ValueError("update_proj_gap must be positive")
         if self.ce_chunk_size <= 0:
             raise ValueError("ce_chunk_size must be positive")
+        if self.base_dataset_weight <= 0:
+            raise ValueError("base_dataset_weight must be positive")
+        if len(self.extra_dataset_weights) > len(self.extra_dataset_paths):
+            raise ValueError(
+                "extra_dataset_weights must not be longer than "
+                "extra_dataset_paths")
+        if any(w <= 0 for w in self.extra_dataset_weights):
+            raise ValueError("extra_dataset_weights must all be positive")
         if self.optimizer == "lomo":
             # Legacy name = SGD rule; fused execution is implied.
             self.fused_backward = True
@@ -186,15 +227,142 @@ def lr_at_step(step: int, cfg: TrainConfig) -> float:
 
 
 def load_records(path: str) -> list[dict]:
+    """Load one dataset file: ``.jsonl``, ``.jsonl.gz``/``.gz``, or
+    ``.txt`` (blank-line-separated paragraphs become ``{"text": ...}``
+    records).  Raises ValueError naming the file/line on bad JSON."""
+    lower = str(path).lower()
+    if lower.endswith(".txt"):
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+        records = [{"text": para.strip()}
+                   for para in text.split("\n\n") if para.strip()]
+        if not records:
+            raise ValueError(f"no records in {path}")
+        return records
+    opener = gzip.open if lower.endswith(".gz") else open
     records = []
-    with open(path, "r", encoding="utf-8") as fh:
-        for line in fh:
+    with opener(path, "rt", encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
             line = line.strip()
-            if line:
-                records.append(json.loads(line))
+            if not line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{path}:{lineno}: invalid JSON: {exc}") from exc
+            if not isinstance(record, dict):
+                raise ValueError(
+                    f"{path}:{lineno}: record is not a JSON object")
+            records.append(record)
     if not records:
         raise ValueError(f"no records in {path}")
     return records
+
+
+def apply_weight(records: list[dict], weight: float,
+                 rng: random.Random) -> list[dict]:
+    """Repeat-weight a record list: ``int(weight)`` full copies plus a
+    seeded sample (without replacement) of ``frac(weight)`` of the
+    records.  Weight 2.5 on 100 records -> 250; weight 0.5 -> 50.
+    Deterministic for a given ``rng`` state."""
+    if weight <= 0:
+        raise ValueError("weight must be positive")
+    whole = int(weight)
+    frac = weight - whole
+    out = list(records) * whole
+    extra = int(frac * len(records))
+    if extra:
+        out.extend(rng.sample(records, extra))
+    return out
+
+
+def _has_text(record: dict) -> bool:
+    return bool((record.get("prompt") and record.get("completion"))
+                or record.get("text"))
+
+
+def load_training_records(cfg: "TrainConfig", discovery=None,
+                          log: Optional[Callable[[dict], None]] = None
+                          ) -> tuple[list[dict], dict]:
+    """Merge base + legacy + extra datasets per ``cfg``.
+
+    Sources, in order: the auto-discovered unified base dataset (when
+    ``cfg.use_base_dataset``; ``discovery`` may be injected, otherwise
+    ``cfg.base_dataset_dir`` or the standard search order is used),
+    ``cfg.dataset_path`` (legacy, weight 1.0), then
+    ``cfg.extra_dataset_paths`` with ``cfg.extra_dataset_weights``.
+    The merged list is deterministically shuffled with ``cfg.seed``.
+
+    A requested-but-missing base dataset is a logged warning, not a
+    crash, as long as another source provides records; with no records
+    at all this raises ValueError explaining every source tried.
+    Returns ``(records, report)``; report lists per-source loaded /
+    after-weight / skipped-no-text counts (also sent to ``log``).
+    """
+    rng = random.Random(cfg.seed)
+    sources: list[dict] = []
+    merged: list[dict] = []
+    problems: list[str] = []
+
+    def add_source(label: str, path: str, weight: float) -> None:
+        loaded = load_records(path)
+        usable = [r for r in loaded if _has_text(r)]
+        skipped_nc = 0
+        if cfg.exclude_noncommercial:
+            from .dataset_discovery import is_noncommercial_license
+            kept = [r for r in usable
+                    if not is_noncommercial_license(r.get("license"))]
+            skipped_nc = len(usable) - len(kept)
+            usable = kept
+        weighted = apply_weight(usable, weight, rng)
+        merged.extend(weighted)
+        entry = {"event": "dataset_source", "label": label,
+                 "path": str(path), "weight": weight,
+                 "rows_loaded": len(loaded),
+                 "rows_skipped_no_text": len(loaded) - len(usable)
+                 - skipped_nc,
+                 "rows_skipped_noncommercial": skipped_nc,
+                 "rows_after_weight": len(weighted)}
+        sources.append(entry)
+        if log is not None:
+            log(entry)
+
+    if cfg.use_base_dataset:
+        if discovery is None:
+            from .dataset_discovery import discover
+            if cfg.base_dataset_dir:
+                env = {"STANBEYOND_CHIMERA_DATASET": cfg.base_dataset_dir}
+                discovery = discover(env=env)
+            else:
+                discovery = discover()
+        if discovery.found and discovery.train_path:
+            add_source("base", discovery.train_path,
+                       cfg.base_dataset_weight)
+        else:
+            problems.append(f"base dataset: {discovery.message}")
+            if log is not None:
+                log({"event": "dataset_warning",
+                     "message": discovery.message})
+    if cfg.dataset_path:
+        add_source("dataset_path", cfg.dataset_path, 1.0)
+    weights = list(cfg.extra_dataset_weights) + [1.0] * (
+        len(cfg.extra_dataset_paths) - len(cfg.extra_dataset_weights))
+    for path, weight in zip(cfg.extra_dataset_paths, weights):
+        add_source("extra", path, weight)
+
+    if not merged:
+        detail = "; ".join(problems) or "no dataset configured"
+        raise ValueError(
+            "No training records: enable the bundled base dataset "
+            "(place dataset/ next to the app), set dataset_path, or "
+            f"add extra_dataset_paths. ({detail})")
+    rng.shuffle(merged)
+    report = {"event": "dataset_total", "sources": sources,
+              "total_rows": len(merged), "warnings": problems}
+    if log is not None:
+        log({k: report[k] for k in ("event", "total_rows", "warnings")})
+    return merged, report
 
 
 def record_to_ids(record: dict, tokenizer: ByteHexTokenizer
@@ -206,8 +374,14 @@ def record_to_ids(record: dict, tokenizer: ByteHexTokenizer
         ids = prompt_ids + completion_ids
         labels = [-100] * len(prompt_ids) + completion_ids
         return ids, labels
-    ids = tokenizer.encode(record["text"]) + [EOS]
-    return ids, list(ids)
+    if record.get("text"):
+        ids = tokenizer.encode(record["text"]) + [EOS]
+        return ids, list(ids)
+    # Multimodal row with image_ref/audio_ref but no text part (or no
+    # local media file): nothing to train on as text -- empty, and
+    # pack_sequences skips it.  Rows *with* prompt/completion train on
+    # that text regardless of media presence.
+    return [], []
 
 
 def pack_sequences(records: list[dict], tokenizer: ByteHexTokenizer,
@@ -221,6 +395,8 @@ def pack_sequences(records: list[dict], tokenizer: ByteHexTokenizer,
     pool: list[tuple[list[int], list[int]]] = []
     for record in records:
         ids, labels = record_to_ids(record, tokenizer)
+        if not ids:
+            continue
         copies = 1
         if record.get("verified"):
             copies = max(1, round(verified_upweight))
@@ -354,7 +530,7 @@ class Trainer:
     def train(self) -> dict:
         cfg = self.cfg
         torch.manual_seed(cfg.seed)
-        records = load_records(cfg.dataset_path)
+        records, _report = load_training_records(cfg, log=self.on_log)
         sequences = pack_sequences(records, self.tokenizer, cfg.seq_len,
                                    seed=cfg.seed,
                                    verified_upweight=cfg.verified_upweight)

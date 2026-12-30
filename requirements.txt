@@ -11,3 +11,8 @@ bitsandbytes>=0.43; sys_platform != "darwin"
 # Triton-based: RTX 3070 supported on Linux; Windows needs community
 # triton-windows and is not guaranteed -- trainer falls back cleanly.
 # liger-kernel
+# OPTIONAL: manifest-only dataset downloads via huggingface_hub/datasets
+# streaming.  Not required -- without them the app uses the public HF
+# datasets-server rows API over stdlib urllib (capped at 20,000 rows).
+# huggingface_hub
+# datasets

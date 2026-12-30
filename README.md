@@ -1,5 +1,7 @@
 # STANBEYOND Looped Chimera 1B
 
+**Version 0.2.0** — unified base dataset bundled with releases and auto-detected by the trainer GUI (see below).
+
 A standalone, slightly-over-1B-parameter fully recurrent Chimera MoE that
 loops six unique macro-blocks adaptively (8 passes for easy inputs, 24–32
 for hard ones), wrapped in a deterministic Pseudo-AI runtime.
@@ -97,9 +99,12 @@ bitsandbytes — see `requirements.txt`):
 python -m chimera1b            # or: python -m chimera1b.trainer_gui
 ```
 
-Pick a `.jsonl` dataset (`{"text": ...}` or `{"prompt": ..., "completion":
-...}` per line; `"verified": true` marks execution-verified traces), set
-loop passes (train at 8–16) and context (2048–4096), press Start.
+The GUI auto-detects the bundled **unified base dataset** (next section)
+and trains on it by default; optionally add your own `.jsonl` /
+`.jsonl.gz` / `.txt` files (`{"text": ...}` or `{"prompt": ...,
+"completion": ...}` per line; `"verified": true` marks
+execution-verified traces), set loop passes (train at 8–16) and context
+(2048–4096), press Start.
 
 **8GB training memory axes** (optimizer dropdown + LOMO checkbox in the
 GUI, live VRAM estimate): update rule `adamw8bit` | `galore` | `apollo`
@@ -133,6 +138,85 @@ recurrent tensors have no stock implementation, and stock runtimes cannot
 pause for Pseudo-AI tools. GGUF here is a storage + unroll format; the full
 runtime is this repo's engine.
 
+## Unified base dataset (v0.2.0)
+
+Releases bundle a unified base training dataset so the app can train out
+of the box: a `dataset/` folder with `manifest.json` (name, version,
+row counts, per-file sha256, per-source license/bucket/audit counts),
+`base/train.jsonl.gz` + `base/val.jsonl.gz`, `sample.jsonl`,
+`DATASET_CARD.md`, and `audit_receipts.json`. Rows are
+`{"prompt", "completion"}` or `{"text"}` plus `bucket`, `source`,
+`license`, `verified`, and optional `image_ref`/`audio_ref` (rows train
+on their text part; a missing media file never blocks training). The
+dataset is too large for git, so it ships in the release assets: the
+Windows zip (`..._windows-x64.zip`) contains the exe plus `dataset/`
+side by side, and a standalone `..._dataset.zip` is published for
+source installs. **License attribution for every bundled source is in
+`dataset/DATASET_CARD.md`** — read it before redistributing. The MIT
+license covers this code only: **the dataset as a whole is NOT MIT.**
+NonCommercial-licensed rows are included in the bundle with their
+per-row `license` field preserved, so the dataset is **not for
+commercial use where NonCommercial rows are included**. The GUI shows
+this notice prominently whenever the base dataset is detected.
+Commercial users can tick **Exclude NonCommercial rows** in the GUI
+(or set `TrainConfig(exclude_noncommercial=True)`): NC rows are
+filtered out by their license field at load time, across all sources,
+with the skipped count logged. NC rows are likewise filterable by the
+`license` field in the files themselves.
+
+**Auto-detection** (`chimera1b/dataset_discovery.py`), first match wins:
+
+1. `$STANBEYOND_CHIMERA_DATASET` (dataset dir or its `manifest.json`)
+2. `./dataset/`
+3. `./data/base/`
+4. next to the executable (`<exe dir>/dataset/`, PyInstaller bundle)
+5. user data dir (`~/.stanbeyond-chimera/dataset/`; Windows
+   `%LOCALAPPDATA%\STANBEYOND-Chimera\dataset\`)
+6. repo-relative `dataset/` (source checkout)
+
+The GUI shows the detected name/version/rows/size, a **Use bundled base
+dataset** checkbox (on by default when detected), and a **Verify
+hashes** button (sha256 vs the manifest; opt-in, never run at startup).
+A missing/corrupt manifest is reported, not a crash — if
+`base/train.jsonl.gz` is present the data still trains.
+
+**Your own datasets** merge with the base set: the legacy single-file
+picker plus **Add dataset...** (multi-file `.jsonl`/`.jsonl.gz`/`.txt`;
+`.txt` loads as blank-line-separated paragraphs). Programmatically,
+`TrainConfig(extra_dataset_paths=[...], extra_dataset_weights=[...],
+base_dataset_weight=...)` sets per-file repeat weights — integer part
+duplicates, fractional part is a seeded sample without replacement
+(weight 2.5 on 100 rows → 250; 0.5 → 50) — and the merged records are
+deterministically shuffled by `seed`. Per-source row counts are logged
+at training start. `dataset_path` alone still works exactly as before.
+
+**Shipped bundle = lawful subset; local completion = full unified.**
+No-license/gated sources remain out of the shipped bundle. The GUI's
+**Complete the dataset** button downloads those sources directly from
+Hugging Face on your own machine and merges them with the bundled rows
+into one local unified file
+(`~/.stanbeyond-chimera/dataset-complete/train.jsonl.gz`, Windows under
+`%LOCALAPPDATA%\STANBEYOND-Chimera\`), deduplicated (and
+refusal-filtered when the dataset builder provides it), with a
+completion receipt alongside. The GUI adds the completed file to your
+dataset list and unchecks the bundled base set so rows are not counted
+twice. Sources that fail (e.g. gated) are reported by name; the rest
+still merge.
+
+**Manifest-only sources** are listed in the manifest but *not*
+redistributed in the bundle (`bundled: false`; completion sources also
+carry `local_completion: true`):
+`pavanmanishd/pybytecode-decompile`,
+`jeweled/decompile-sft-trajectories`,
+`lukas-slif/x86-64-decompilation-grpo-train`, and
+`open-r1/OpenThoughts-114k-math`. The GUI lists them with a **Download**
+button that fetches directly from Hugging Face into a local cache as
+unified JSONL (capped at 20,000 rows; uses `huggingface_hub`/`datasets`
+streaming when installed, otherwise the public HF datasets-server rows
+API over stdlib `urllib` — no extra dependency required) and adds the
+file to your dataset list. Their licenses are upstream's; see the
+dataset card.
+
 ## Layout
 
 ```
@@ -148,7 +232,10 @@ chimera1b/
                     execution (orthogonal axes), exact VRAM accounting
   checkpointing.py  activation checkpoints: none / gpu / cpu_offload
   losses.py         fused chunked cross-entropy + optional Liger CE
-  trainer.py        8GB training recipe (bf16, TBPTT, memory axes)
+  dataset_discovery.py  base-dataset auto-detection, hash verify,
+                    manifest-only HF downloads (stdlib only)
+  trainer.py        8GB training recipe (bf16, TBPTT, memory axes,
+                    base+user dataset mixing with repeat weights)
   trainer_gui.py    Tkinter GUI (headless-safe import)
   gguf_exporter.py  unroll + GGUF writer + llama-quantize wrapper
   api_server.py     OpenAI-compatible server (stdlib only)
@@ -161,4 +248,9 @@ Pseudo-AI tier there; until then it stands alone.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT for this code. See [LICENSE](LICENSE). **The bundled dataset is
+not MIT**: it includes NonCommercial-licensed rows (per-row `license`
+preserved) and is not for commercial use where those rows are
+included — exclude them with the GUI checkbox /
+`exclude_noncommercial=True`, or filter by the `license` field.
+Attribution for every source is in `dataset/DATASET_CARD.md`.

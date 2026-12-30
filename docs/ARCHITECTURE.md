@@ -366,3 +366,98 @@ No KeimKern imports; the package is self-contained (pure-Python core +
 optional torch). It may later replace the Pseudo-AI tier in KeimKern —
 that integration is future work, not a current dependency in either
 direction.
+
+## 10. Unified base dataset (v0.2.0)
+
+The trainer no longer requires the user to bring a dataset: releases
+bundle a unified base dataset as a `dataset/` folder next to the app
+(too large to commit to git or embed in the executable).
+`dataset/manifest.json` is the contract: `name`, `version`,
+`created_utc`, `total_rows`, `files[]` (`path` relative to the dataset
+dir, `split` train/val, `rows`, `bytes`, `sha256`), `sources[]` (`id`,
+`bucket`, `license`, `bundled`, `pulled`, `kept`, `refusal_removed`,
+`notes`), and `buckets{}` row counts. Data lives in
+`dataset/base/train.jsonl.gz` / `val.jsonl.gz`; rows are
+`{"prompt", "completion"}` or `{"text"}` plus `bucket`, `source`,
+`license`, `verified`, optional `image_ref`/`audio_ref`.
+`dataset/sample.jsonl`, `dataset/DATASET_CARD.md` (provenance + license
+attribution — the authority for redistribution), and
+`dataset/audit_receipts.json` ship alongside.
+
+**Discovery** (`chimera1b/dataset_discovery.py`, pure stdlib, headless):
+`$STANBEYOND_CHIMERA_DATASET` (dir or manifest path, authoritative when
+set) → `./dataset/` → `./data/base/` → next to the executable
+(`sys.executable` dir, then PyInstaller `sys._MEIPASS`) → user data dir
+(`~/.stanbeyond-chimera/dataset/`; Windows
+`%LOCALAPPDATA%\STANBEYOND-Chimera\dataset\`) → repo-relative
+`dataset/`. A candidate counts when it has `manifest.json` or
+`base/train.jsonl.gz`. Missing/corrupt/invalid manifests never crash
+discovery: trainable data with a bad manifest is usable with a warning
+status; a manifest without its train file reports `data_missing`.
+sha256 verification against the manifest is explicit opt-in
+(`verify_hashes()`, GUI button) — never at startup, the files are large.
+
+**Mixing** (`trainer.load_training_records`): base dataset (when
+`TrainConfig.use_base_dataset`, default on; `base_dataset_weight`),
+the legacy `dataset_path` (weight 1.0, unchanged behavior alone), and
+`extra_dataset_paths` with parallel `extra_dataset_weights`. Weight
+semantics: integer part duplicates, fractional part is a seeded sample
+without replacement, weight < 1 subsamples; merged records are
+deterministically shuffled by `TrainConfig.seed`; per-source
+loaded/skipped/after-weight counts are logged. `load_records` accepts
+`.jsonl`, `.jsonl.gz`, and `.txt` (blank-line-separated paragraphs).
+Multimodal rows train on their text part whether or not the referenced
+media file exists locally; rows with no text part are skipped at
+packing and counted, never a crash. A requested-but-absent base dataset
+is a logged warning when another source provides records, and a clear
+error only when nothing provides records.
+
+**Licensing**: NonCommercial-licensed rows are included in the bundle
+with per-row `license` preserved; the dataset as a whole is therefore
+**not MIT and not for commercial use where NC rows are included**. The
+GUI shows `dataset_discovery.NC_NOTICE` prominently whenever the base
+dataset is detected. `TrainConfig.exclude_noncommercial` (GUI checkbox
+"Exclude NonCommercial rows") filters NC rows by license field at load
+time across all sources (skipped count logged per source); default is
+include. `is_noncommercial_license()` matches CC-BY-NC*/NC-SA/ND/
+"NonCommercial" strings.
+
+**Manifest-only sources** (`bundled: false` — not redistributed):
+`pavanmanishd/pybytecode-decompile`,
+`jeweled/decompile-sft-trajectories`,
+`lukas-slif/x86-64-decompilation-grpo-train`,
+`open-r1/OpenThoughts-114k-math`. `download_manifest_source()` fetches
+one directly from Hugging Face into the user cache as unified JSONL,
+capped at 20,000 rows by default: `datasets`/`huggingface_hub`
+streaming when installed, otherwise the public HF datasets-server rows
+API over stdlib `urllib`. The GUI lists them with a threaded Download
+button and adds the cached file to the user's dataset list.
+
+**Release packaging**: the dataset archive is staged on a dedicated
+`dataset-latest` release (see `.github/workflows/release.yml` header
+for the exact staging command); the release workflow downloads it,
+publishes `StanBeyond-Looped-Chimera-1B_<version>_windows-x64.zip`
+(exe + `dataset/` side by side, so discovery step 4 hits out of the
+box) in addition to the bare exe, plus a standalone
+`..._<version>_dataset.zip`, all covered by `SHA256SUMS.txt`. If the
+staged archive is absent the workflow warns loudly in the release
+notes and ships without the bundle rather than failing silently.
+
+**Local completion** ("Complete the dataset"): the shipped bundle is
+the lawful subset; no-license/gated sources stay out. Manifest entries
+with `bundled: false, local_completion: true` are downloaded directly
+from Hugging Face on the user's machine by
+`dataset_discovery.complete_local_dataset()` and merged with the
+bundled rows into one local unified file
+(`~/.stanbeyond-chimera/dataset-complete/train.jsonl.gz`; Windows
+`%LOCALAPPDATA%\STANBEYOND-Chimera\dataset-complete\`) — the full
+unified dataset — exact-deduplicated against bundled and downloaded
+rows, with a `completion_receipt.json` alongside. If
+`chimera1b.dataset_builder.complete_local(...)` exists it is used
+(full refusal filtering); otherwise the built-in merge runs (download
+conversion + dedupe, plus the builder's refusal predicate when
+exposed). Per-source failures (gated etc.) are recorded, not fatal;
+`complete` in the result/receipt says whether every source landed.
+The GUI button is threaded with a status label; on success the
+completed file joins the user's dataset list and the bundled-base
+checkbox is unchecked to avoid double-counting.
