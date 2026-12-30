@@ -937,6 +937,21 @@ def fetch_website(spec: SourceSpec, want: int, log):
         text = "\n".join(parser.parts)
         for chunk in chunk_text(text):
             yield {"text": chunk}
+    # CI / fresh clones have no local website export: fall back to the
+    # committed extracted website rows (owner content, 766 chunks).
+    committed = Path(__file__).resolve().parent.parent / "dataset" / "website_rows.jsonl"
+    if not pages and committed.is_file():
+        log(f"  website: using committed {committed.name}")
+        with committed.open(encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                text = row.get("text") or row.get("completion") or ""
+                if text:
+                    yield {"text": text}
+        return
     corpus = roots[1] / "corpus.jsonl"
     if corpus.is_file():
         for line in corpus.read_text(encoding="utf-8",
