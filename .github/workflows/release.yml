@@ -40,7 +40,7 @@ on:
       version:
         description: "Release version tag (must match pyproject.toml version)"
         required: true
-        default: "v0.2.0"
+        default: "v0.2.1"
         type: string
       dataset_asset_url:
         description: "Optional direct URL to stanbeyond-chimera-dataset.zip (overrides building the dataset in CI)"
@@ -113,9 +113,21 @@ jobs:
             echo "Downloading dataset from workflow input URL"
             curl -fL "$DATASET_ASSET_URL" -o "dataset-staging/$DATASET_ASSET"
           else
-            python -m pip install --upgrade pip numpy
+            python -m pip install --upgrade pip numpy pyarrow
             python -m chimera1b.dataset_builder build
             python -m chimera1b.dataset_builder verify
+            python3 - <<'PYEOF3'
+          import json, sys
+          m = json.load(open("dataset/manifest.json"))
+          bad = [s for s in m["sources"] if s.get("error")]
+          short = [s for s in m["sources"]
+                   if not s.get("local_completion") and s.get("category") != "owner" and s.get("target")
+                   and s.get("kept", 0) < 0.9 * s["target"]]
+          if bad or short:
+              print("::error::Dataset incomplete:", bad, short)
+              sys.exit(1)
+          print("Dataset completeness gate OK:", m["total_rows"], "rows")
+          PYEOF3
             python3 - <<'PYEOF2'
           import zipfile, pathlib
           out = pathlib.Path("dataset-staging/stanbeyond-chimera-dataset.zip")
