@@ -19,7 +19,7 @@ from .tokenizer import ByteHexTokenizer
 from .pseudo_runtime import PseudoRuntime
 from .dataset_discovery import DatasetDiscovery, discover as discover_dataset
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __all__ = [
     "ChimeraConfig", "parameter_accounting", "tiny_test_fixture",
     "ByteHexTokenizer", "PseudoRuntime", "DatasetDiscovery",

@@ -655,10 +655,10 @@ def fetch_rows(spec: SourceSpec, want: int, log):
         first = _rows_page(spec.id, config, split, 0, 100)
         total = first.get("num_rows_total") or 0
         log(f"  {spec.id} [{config}/{split}] total={total}")
-        want_pages = max(1, math.ceil(per_config * 1.6 / 100))
+        want_pages = max(1, math.ceil(per_config * 4.2 / 100))
         yielded_first = False
         config_yielded = 0
-        config_cap = int(per_config * 1.5) + 100
+        config_cap = int(per_config * 4) + 100
         for offset in _stride_offsets(total, 100, want_pages):
             if offset == 0 and not yielded_first:
                 page = first
