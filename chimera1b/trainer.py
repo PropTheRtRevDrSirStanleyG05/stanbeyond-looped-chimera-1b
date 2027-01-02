@@ -670,7 +670,7 @@ class Trainer:
             if self.device == "cuda":
                 metrics["vram_gb"] = torch.cuda.max_memory_allocated() / 1e9
             history.append(metrics)
-            self.training_logger.step(step, **metrics)
+            self.training_logger.step(**metrics)
             if step % cfg.log_every == 0 or step == 1:
                 self.on_log(metrics)
             if step % cfg.save_every == 0:
