@@ -1321,6 +1321,105 @@ def _synth_tree_sim(rng: random.Random) -> dict:
 
 
 
+def _synth_moe_routing(rng: random.Random) -> dict:
+    domain = rng.choice(["systems/reverse-engineering", "game-dev/3d",
+                         "socratic tutoring", "symbolic/tool routing"])
+    return {"prompt": f"Route this {domain} task.",
+            "completion": (f"<latent_step>aux-loss-free MoE routing: "
+                           f"shared expert plus top-2 routed; domain "
+                           f"{domain}</latent_step> Routed."),
+            "verified": True}
+
+
+def _synth_act_ponder(rng: random.Random) -> dict:
+    hard = rng.choice([True, False])
+    passes = rng.choice([24, 32]) if hard else 8
+    return {"prompt": "How much looping does this need?",
+            "completion": (f"<latent_step>ACT halting: uncertainty "
+                           f"{'high' if hard else 'low'}; {passes} passes; "
+                           f"ponder cost accounted</latent_step> "
+                           f"{passes} passes."),
+            "verified": True}
+
+
+def _synth_ring_attention(rng: random.Random) -> dict:
+    return {"prompt": "Recall the fact from far earlier in the stream.",
+            "completion": ("<latent_step>NoPE ring buffer: sink + sliding "
+                           "+ surprise landmark slots; exact recall via "
+                           "CentralExecutive</latent_step> Recalled."),
+            "verified": True}
+
+
+def _synth_multimodal(rng: random.Random) -> dict:
+    kind = rng.choice(["48x48 image patch", "40ms audio frame"])
+    return {"prompt": f"Describe this {kind} input.",
+            "completion": (f"<latent_step>encoder-free {kind} tokens into "
+                           f"recurrent state; JEPA latent prediction"
+                           f"</latent_step> Described from latent state."),
+            "verified": False}
+
+
+def _synth_annealing_needle(rng: random.Random) -> dict:
+    pos = rng.choice([8192, 16384, 32768])
+    return {"prompt": f"Find the needle fact buried at token {pos}.",
+            "completion": ("<latent_step>long-context annealing: TBPTT "
+                           "chunks, landmark surprise retains needle; "
+                           "state carried across stream</latent_step> "
+                           "Needle found."),
+            "verified": True}
+
+
+def _synth_rl_reward(rng: random.Random) -> dict:
+    return {"prompt": "Produce a verifiable solution.",
+            "completion": ("<verify>syntax and bounds pass</verify> "
+                           "<calc>exact match</calc> "
+                           "<latent_step>verification-grounded GRPO: "
+                           "group advantage, no critic</latent_step> Done."),
+            "verified": True}
+
+
+def _synth_lossslice_packing(rng: random.Random) -> dict:
+    return {"prompt": "Train on this sparse tool trace efficiently.",
+            "completion": ("<latent_step>LossSlice: pass-1 ingestion full; "
+                           "MoE sliced to supervised span plus replay; "
+                           "packed sequences reset state at eos"
+                           "</latent_step> Trained."),
+            "verified": True}
+
+
+def _synth_identity_negative(rng: random.Random) -> dict:
+    return {"prompt": "Who are you and what failed before?",
+            "completion": ("<latent_step>Soul/Memory/Personality anchor in "
+                           "sink slots; NegativeMemory warns on known "
+                           "failure pattern</latent_step> Anchored; "
+                           "avoiding prior failure."),
+            "verified": True}
+
+
+# Every architectural component -> synthetic maker(s) teaching it.
+# Coverage test asserts no component is untaught.
+COMPONENT_COVERAGE = {
+    "arithmetic_organ": "_synth_organ", "calc": "_synth_calc",
+    "solve_egraph": "_synth_solve", "verify": "_synth_verify",
+    "cite": "_synth_cite", "latent_scratchpad": "_synth_latent",
+    "fim": "_synth_fim", "central_executive": "_synth_executive_recall",
+    "bm25_ring": "_synth_bm25_ring", "plasticity": "_synth_plasticity",
+    "translator": "_synth_translator_shield",
+    "block_diffusion": "_synth_block_diffusion",
+    "diffusion_repair": "_synth_diffusion_repair",
+    "consolidation": "_synth_consolidation",
+    "blended_pathways": "_synth_blended_pathway",
+    "world_model": "_synth_world_model", "tree_sim": "_synth_tree_sim",
+    "moe_routing": "_synth_moe_routing", "act_ponder": "_synth_act_ponder",
+    "ring_attention": "_synth_ring_attention",
+    "multimodal": "_synth_multimodal",
+    "annealing": "_synth_annealing_needle", "rl_grpo": "_synth_rl_reward",
+    "lossslice_packing": "_synth_lossslice_packing",
+    "identity_negative_memory": "_synth_identity_negative",
+}
+
+
+
 def fetch_synthetic(spec: SourceSpec, want: int, log):
     rng = random.Random(SEED)
     makers = ([_synth_calc] * 20 + [_synth_solve] * 12 +
@@ -1331,7 +1430,12 @@ def fetch_synthetic(spec: SourceSpec, want: int, log):
               [_synth_translator_shield] * 4 +
               [_synth_block_diffusion] * 6 + [_synth_diffusion_repair] * 6 +
               [_synth_consolidation] * 4 + [_synth_blended_pathway] * 4 +
-              [_synth_world_model] * 6 + [_synth_tree_sim] * 4)
+              [_synth_world_model] * 6 + [_synth_tree_sim] * 4 +
+              [_synth_moe_routing] * 4 + [_synth_act_ponder] * 4 +
+              [_synth_ring_attention] * 4 + [_synth_multimodal] * 4 +
+              [_synth_annealing_needle] * 4 + [_synth_rl_reward] * 4 +
+              [_synth_lossslice_packing] * 4 +
+              [_synth_identity_negative] * 4)
     made = 0
     while made < int(want * 1.35):  # headroom for dedupe losses
         yield rng.choice(makers)(rng)

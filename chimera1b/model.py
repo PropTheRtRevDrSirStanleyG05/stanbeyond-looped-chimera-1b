@@ -604,11 +604,14 @@ if _HAS_TORCH:
         def forward(self, x, state, ctx):
             state = state or {}
             weights = torch.softmax(self.branch_gate(x), dim=-1)
-            out1, s1, aux1 = self.delta_recurrence(
-                x, state.get("delta_recurrence"), ctx)
+            # Optimized layer order: (2) local LIV filter -> global
+            # State Matrix first, (1) delta recurrence conditioned on
+            # local/global context, (3) memory bus, JEPA last.
             liv_out, s_liv, _ = self.liv(x, state.get("liv"), ctx)
             out2, s_sm, _ = self.state_matrix(
                 x + liv_out, state.get("state_matrix"), ctx)
+            out1, s1, aux1 = self.delta_recurrence(
+                x + 0.1 * out2, state.get("delta_recurrence"), ctx)
             rosa_out, s_rosa, _ = self.rosa(x, state.get("rosa"), ctx)
             titans_out, s_tit, aux_t = self.titans(
                 x, state.get("titans"), ctx)
