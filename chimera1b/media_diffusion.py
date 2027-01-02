@@ -127,12 +127,15 @@ __all__ = ["MediaDiffusionConfig", "AxialSpaceTimeAttention",
 
 @dataclass
 class MediaTrainingPlan:
-    """Training memory optimization: CPU-offloaded optimizer moments
+    """Hybrid GPU+CPU training: GPU does all training compute;
+CPU/RAM assists VRAM by holding optimizer moments
     + activation checkpointing + int8 moments + GaLore low-rank
     gradients + frozen spatial layers in stage 2 + micro-batch 1
     with accumulation + tiled VAE decode.  Budget computed, not
     measured."""
     config: MediaDiffusionConfig = None
+    gpu_compute: bool = True        # training compute stays on GPU
+    cpu_ram_assist: bool = True     # CPU/RAM assists VRAM (not replaces)
     cpu_offload_optimizer: bool = True
     cpu_offload_activations: bool = True
     activation_checkpointing: bool = True
