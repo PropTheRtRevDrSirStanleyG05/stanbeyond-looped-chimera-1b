@@ -50,16 +50,16 @@ class GuiSettings:
     extra_dataset_weights: list = field(default_factory=list)
     exclude_noncommercial: bool = False  # commercial-use NC filter
     output_dir: str = "checkpoints"
-    loop_passes: int = 12
+    loop_passes: int = 8
     seq_len: int = 2048
     max_steps: int = 10000
     learning_rate: float = 3e-4
     micro_batch: int = 1
     grad_accum: int = 16
-    optimizer: str = "galore"
+    optimizer: str = "apollo_mini+lomo"
     fused_backward: bool = False   # LOMO fused-backward checkbox
     low_rank_rank: int = 128
-    activation_checkpoint: str = "cpu_offload"
+    activation_checkpoint: str = "auto"
     use_chunked_ce: bool = True
     use_liger: bool = False
     # v0.3.0 design round toggles
@@ -67,13 +67,13 @@ class GuiSettings:
     central_executive: bool = True
     bm25_ring_injection: bool = True
     translator_mode: str = "off"  # off|passthrough|offline|web
-    live_plasticity: bool = False
+    live_plasticity: bool = True
     auto_annealing: bool = True
     auto_rl: bool = True
     blended_chimera: bool = True
     lossslice: bool = True
     generation_mode: str = "autoregressive"
-    live_consolidation: bool = False
+    live_consolidation: bool = True
     media_render: bool = False       # lazy media diffusion panel
     media_stream_to_disk: bool = True
     joint_media_training: bool = True  # train main+media together <8GB
