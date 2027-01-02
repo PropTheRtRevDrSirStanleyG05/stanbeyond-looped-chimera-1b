@@ -1,6 +1,6 @@
 # STANBEYOND Looped Chimera 1B
 
-**Version 0.2.0** — unified base dataset bundled with releases and auto-detected by the trainer GUI (see below).
+**Version 0.3.0** — unified base dataset bundled with releases and auto-detected by the trainer GUI (see below).
 
 A standalone, slightly-over-1B-parameter fully recurrent Chimera MoE that
 loops six unique macro-blocks adaptively (8 passes for easy inputs, 24–32
@@ -19,9 +19,9 @@ unroll export.
 
 | Quantity | Value |
 |---|---|
-| Stored parameters | **1,095,621,593** (~1.086B — slightly over 1B, definitively under 2B) |
-| Trainable parameters | 1,074,898,675 |
-| Active per text sweep (1 pass through 6 blocks) | **477,519,833** (~468M) |
+| Stored parameters | **1,095,621,593** (~1.096B — slightly over 1B, definitively under 2B) |
+| Trainable parameters | 1,086,184,361 |
+| Active per text sweep (1 pass through 6 blocks) | **477,519,833** (~478M) |
 | d_model / unique blocks | 1536 / 6, looped 8–32× with ACT halting |
 | MoE | 1 shared + 8 routed SwiGLU experts, top-2, aux-loss-free balancing |
 | Attention | exactly one NoPE sparse layer, fixed 512-slot KV ring buffer |
@@ -38,8 +38,9 @@ sub-numbers is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Pre-norm macro-blocks loop with input injection (anchor residual), loop-step
 embeddings + AdaLN conditioning, and an ACT halting gate with ponder-cost
-loss. Time-mixing is fully recurrent Chimera — all nine components as real
-parallel branches with learned mixing: State Matrix, LIV liquid short-conv,
+loss. Time-mixing is fully recurrent Chimera — all nine components, blended into
+singular pathways (unified delta recurrence, LIV->State Matrix series,
+ROSA+TITANS bus, JEPA separate) with learned mixing: State Matrix, LIV liquid short-conv,
 TTT-E2E fast weights, SuLoRA, ROSA exact suffix matching, Gated DeltaNet,
 TITANS surprise-gated memory, RMA associative memory, JEPA latent
 prediction (EMA target + aux loss). No standard attention inside the loop.
@@ -138,7 +139,7 @@ recurrent tensors have no stock implementation, and stock runtimes cannot
 pause for Pseudo-AI tools. GGUF here is a storage + unroll format; the full
 runtime is this repo's engine.
 
-## Unified base dataset (v0.2.0)
+## Unified base dataset (v0.3.0)
 
 Releases bundle a unified base training dataset so the app can train out
 of the box: a `dataset/` folder with `manifest.json` (name, version,
@@ -271,3 +272,19 @@ Blended Chimera (3 unified pathways + JEPA), Chimera-LossSlice
 and verification-grounded GRPO/RLOO RL (no critic) are implemented
 in the architecture; see docs/ARCHITECTURE.md. Stored
 1,095,621,593 / active 477,519,833 per text sweep.
+
+
+## Current architecture (v0.3.0, 2027-01-01)
+
+Blended Chimera pathways (all 9 components), internal Pseudo-AI
+organs, CentralExecutive exact recall + BM25 ring injection,
+code-safe translator, FF/Hebbian live plasticity, LossSlice,
+long-context annealing + verification GRPO/RLOO, Auto-Detect-Optimal
+training config, Block Diffusion + AR diffusion repair + dual-mode
+shared weights, live fast->slow consolidation, latent world-model
+rollouts + JEPA state-transition head + tree_sim MCTS, 13 internal
+deterministic simulators/sandboxes, optimized layer organization
+(docs/LAYER_ORGANIZATION.md), dataset synthetic coverage for every
+component (COMPONENT_COVERAGE). Stored 1,095,621,593 / trainable
+1,086,184,361 / active 477,519,833. No trained weights; all
+capability/speedup figures are design estimates.

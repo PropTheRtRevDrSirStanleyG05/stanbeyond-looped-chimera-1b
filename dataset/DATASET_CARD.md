@@ -1,4 +1,4 @@
-# stanbeyond-looped-chimera-1b-base v0.2.0
+# stanbeyond-looped-chimera-1b-base v0.3.0
 
 Unified base dataset for STANBEYOND Looped Chimera 1B (reasoning/code, reverse engineering, game dev, tutoring/math, multimodal-synthetic, plus STANBEYOND owner content).
 

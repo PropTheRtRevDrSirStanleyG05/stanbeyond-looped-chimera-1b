@@ -59,7 +59,7 @@ unique blocks at d_model 1536 and a byte-level vocabulary:
 | JEPA EMA targets (stored, non-trainable) | 9,437,184 |
 | Final norm | 1,536 |
 | **Stored total** | **1,095,621,593** |
-| **Trainable total** | **1,074,898,675** |
+| **Trainable total** | **1,086,184,361** |
 | **Active per text sweep** | **477,519,833** |
 
 Definitions: *stored* = everything in a checkpoint including JEPA EMA
@@ -84,7 +84,7 @@ is present — that a constructed model matches the accounting exactly.
 - **State isolation.** Temporal recurrent state is written only during the
   first sweep; later depth passes read a frozen copy and refine the
   representation. Depth looping cannot overwrite temporal memory.
-- **Chimera mixer.** Nine parallel branches, learned per-token softmax
+- **Chimera mixer.** Nine components blended into 3 pathways + JEPA, learned per-token softmax
   mixing, no standard attention in the loop:
   1. *State Matrix* — state-space recurrence, per-channel decay, low-rank
      transition.
@@ -367,7 +367,7 @@ optional torch). It may later replace the Pseudo-AI tier in KeimKern —
 that integration is future work, not a current dependency in either
 direction.
 
-## 10. Unified base dataset (v0.2.0)
+## 10. Unified base dataset (v0.3.0)
 
 The trainer no longer requires the user to bring a dataset: releases
 bundle a unified base dataset as a `dataset/` folder next to the app
@@ -543,3 +543,19 @@ checkbox is unchecked to avoid double-counting.
   weights, <sim> verified traces, <tree_sim> MCTS over calc/solve
   branches. Latent sim never trusted for exact values.
   Stored 1,095,621,593 / active 477,519,833.
+
+
+## Current architecture (v0.3.0, 2027-01-01)
+
+Blended Chimera pathways (all 9 components), internal Pseudo-AI
+organs, CentralExecutive exact recall + BM25 ring injection,
+code-safe translator, FF/Hebbian live plasticity, LossSlice,
+long-context annealing + verification GRPO/RLOO, Auto-Detect-Optimal
+training config, Block Diffusion + AR diffusion repair + dual-mode
+shared weights, live fast->slow consolidation, latent world-model
+rollouts + JEPA state-transition head + tree_sim MCTS, 13 internal
+deterministic simulators/sandboxes, optimized layer organization
+(docs/LAYER_ORGANIZATION.md), dataset synthetic coverage for every
+component (COMPONENT_COVERAGE). Stored 1,095,621,593 / trainable
+1,086,184,361 / active 477,519,833. No trained weights; all
+capability/speedup figures are design estimates.
