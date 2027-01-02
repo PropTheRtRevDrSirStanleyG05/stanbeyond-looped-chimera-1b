@@ -264,13 +264,33 @@ class ObrainStore:
         self._fh.seek(0, 2)
         offset = self._fh.tell()
         self._fh.write(_LEN.pack(len(body)) + body)
-        self._fh.flush()
         if record.id not in self._offsets:
             self._order.append(record.id)
         self._offsets[record.id] = offset
-        self._save_index()
-        self._remap()
+        if not getattr(self, "_batching", False):
+            self._fh.flush()
+            self._save_index()
+            self._remap()
         return record.id
+
+    def batch(self):
+        """Context manager: defer index save/remap until exit, so
+        bulk-seeding 188k rows is O(N), not O(N^2)."""
+        store = self
+
+        class _Batch:
+            def __enter__(self):
+                store._batching = True
+                return store
+
+            def __exit__(self, *exc):
+                store._batching = False
+                store._fh.flush()
+                store._save_index()
+                store._remap()
+                return False
+
+        return _Batch()
 
     def get_record(self, record_id: str) -> Optional[Record]:
         offset = self._offsets.get(record_id)
@@ -293,6 +313,7 @@ class ObrainStore:
             rec = self.get_record(rid)
             if rec is not None:
                 yield rec
+
 
     def close(self) -> None:
         if getattr(self, "_mm", None) is not None:
@@ -351,6 +372,23 @@ class NegativeMemory:
 
     def warns(self, text: str, threshold: float = 0.5) -> bool:
         return bool(self.lookup(text, threshold=threshold, k=1))
+
+    def seed_if_empty(self, bundled_train_path=None,
+                      user_dataset_paths=(), identity_dir=None) -> dict:
+        """First-launch auto-seed: bundled dataset + user datasets +
+        identity files, only when the store is empty (idempotent)."""
+        seeded = {"bundled": 0, "user": 0, "identity": False}
+        if identity_dir:
+            self.load_identity(identity_dir)
+            seeded["identity"] = True
+        if len(self) > 0:
+            return seeded
+        if bundled_train_path:
+            seeded["bundled"] = self.ingest_bundled_dataset(
+                bundled_train_path)
+        for path in user_dataset_paths or ():
+            seeded["user"] += self.ingest_user_dataset(path)
+        return seeded
 
     def close(self) -> None:
         if self._store is not None:
@@ -464,7 +502,8 @@ class CentralExecutive:
     # -- indexing ----------------------------------------------------------
     def _index_record(self, rec: Record) -> None:
         self._index.add(rec.id, rec.text)
-        self._signatures[rec.id] = hdc_signature(rec.text)
+        # HDC signatures are lazy (computed on first similarity call):
+        # bulk-seeding 188k rows must stay fast.
         self._kinds[rec.id] = rec.kind
 
     def __len__(self) -> int:
@@ -474,7 +513,12 @@ class CentralExecutive:
         base = kind + "-" + hashlib.sha256(
             (kind + "\0" + text).encode("utf-8")).hexdigest()[:16]
         rid, n = base, 2
-        while rid in self.store and self.store.get_exact(rid) != text:
+        while rid in self.store:
+            # Duplicate text during bulk batch: mmap is stale until
+            # batch exit, so suffix instead of comparing exact text.
+            if not getattr(self.store, "_batching", False) and \
+                    self.store.get_exact(rid) == text:
+                break
             rid = f"{base}-{n}"
             n += 1
         return rid
@@ -505,7 +549,7 @@ class CentralExecutive:
         path = Path(path)
         opener = gzip.open if path.suffix == ".gz" else open
         count = 0
-        with opener(path, "rt", encoding="utf-8") as fh:
+        with self.store.batch(), opener(path, "rt", encoding="utf-8") as fh:
             for line in fh:
                 if limit is not None and count >= limit:
                     break
@@ -589,10 +633,17 @@ class CentralExecutive:
         return self.store.get_record(record_id)
 
     def signature(self, record_id: str):
-        return self._signatures.get(record_id)
+        sig = self._signatures.get(record_id)
+        if sig is None:
+            text = self.store.get_exact(record_id)
+            if text is None:
+                return None
+            sig = hdc_signature(text)
+            self._signatures[record_id] = sig
+        return sig
 
     def similarity(self, text: str, record_id: str) -> float:
-        sig = self._signatures.get(record_id)
+        sig = self.signature(record_id)
         if sig is None:
             return 0.0
         return hdc_cosine(hdc_signature(text), sig)
@@ -667,6 +718,40 @@ class CentralExecutive:
     def soul_sink_slots(self) -> list[dict]:
         soul = self.user_files.soul if self.user_files else ""
         return soul_sink_payload(soul)
+
+    def seed_if_empty(self, bundled_train_path=None,
+                      user_dataset_paths=(), identity_dir=None) -> dict:
+        """First-launch auto-seed: bundled dataset + user datasets +
+        identity files, only when the store is empty (idempotent)."""
+        seeded = {"bundled": 0, "user": 0, "identity": False}
+        if identity_dir:
+            self.load_identity(identity_dir)
+            seeded["identity"] = True
+        if len(self) > 0:
+            return seeded
+        if bundled_train_path:
+            seeded["bundled"] = self.ingest_bundled_dataset(
+                bundled_train_path)
+        for path in user_dataset_paths or ():
+            seeded["user"] += self.ingest_user_dataset(path)
+        return seeded
+
+    def seed_if_empty(self, bundled_train_path=None,
+                      user_dataset_paths=(), identity_dir=None) -> dict:
+        """First-launch auto-seed: bundled dataset + user datasets +
+        identity files, only when the store is empty (idempotent)."""
+        seeded = {"bundled": 0, "user": 0, "identity": False}
+        if identity_dir:
+            self.load_identity(identity_dir)
+            seeded["identity"] = True
+        if len(self) > 0:
+            return seeded
+        if bundled_train_path:
+            seeded["bundled"] = self.ingest_bundled_dataset(
+                bundled_train_path)
+        for path in user_dataset_paths or ():
+            seeded["user"] += self.ingest_user_dataset(path)
+        return seeded
 
     def close(self) -> None:
         self.negative.close()

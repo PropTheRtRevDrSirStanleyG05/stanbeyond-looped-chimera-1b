@@ -130,7 +130,8 @@ def generate(model, input_ids, *, max_new_tokens: int = 256,
              n_passes: Optional[int] = None, adaptive: bool = True,
              temperature: float = 0.8, top_k: int = 40,
              eos_id: Optional[int] = None, latent_steps: int = 0,
-             seed: Optional[int] = None) -> list[int]:
+             seed: Optional[int] = None,
+             injected_embeds=None) -> list[int]:
     """Autoregressive generation (batch size 1).  With ``latent_steps``>0,
     that many latent scratchpad tokens are run first: their hidden states
     condition the answer without emitting surface text.
@@ -157,10 +158,12 @@ def generate(model, input_ids, *, max_new_tokens: int = 256,
             ids = torch.cat([ids, latent], dim=1)
             # run once so latent hidden states exist in the stream; the
             # continuous state is carried via the sequence itself in v0.1
-            model(ids, n_passes=n_passes, adaptive=adaptive)
+            model(ids, n_passes=n_passes, adaptive=adaptive,
+                  injected_embeds=injected_embeds)
         generated: list[int] = []
         for _ in range(max_new_tokens):
-            out = model(ids, n_passes=n_passes, adaptive=adaptive)
+            out = model(ids, n_passes=n_passes, adaptive=adaptive,
+                        injected_embeds=injected_embeds)
             next_id = _sample(out["logits"][0, -1], temperature, top_k,
                               generator)
             generated.append(next_id)

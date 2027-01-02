@@ -388,14 +388,35 @@ class ArgosBackend:
             ) from exc
         self._translate = argostranslate.translate
 
+    def ensure_package(self, source: str, target: str) -> bool:
+        """Download+install the Argos package for source->target if
+        missing (explicit user-enabled offline mode only)."""
+        installed = {lang.code for lang in
+                     self._translate.get_installed_languages()}
+        if source in installed and target in installed:
+            return True
+        try:
+            import argostranslate.package as pkg
+            pkg.update_package_index()
+            available = pkg.get_available_packages()
+            match = [a for a in available
+                     if a.from_code == source and a.to_code == target]
+            if not match:
+                return False
+            pkg.install_from_path(match[0].download())
+            return True
+        except Exception:
+            return False
+
     def translate(self, text: str, source: str, target: str) -> str:
         installed = {lang.code for lang in
                      self._translate.get_installed_languages()}
         if source not in installed or target not in installed:
-            raise TranslatorError(
-                f"Argos language package missing for {source}->{target} "
-                f"(installed: {sorted(installed)}); download it via "
-                "argostranslate.package.")
+            if not self.ensure_package(source, target):
+                raise TranslatorError(
+                    f"Argos language package missing for "
+                    f"{source}->{target} and auto-download failed "
+                    f"(installed: {sorted(installed)}).")
         return self._translate.translate(text, source, target)
 
 

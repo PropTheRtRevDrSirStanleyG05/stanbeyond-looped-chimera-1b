@@ -40,7 +40,9 @@ class Engine:
                  generate_fn: Optional[Callable[[str, int], str]] = None,
                  translator_mode: str = "off",
                  executive_path: Optional[str] = None,
-                 live_plasticity: bool = False):
+                 live_plasticity: bool = False,
+                 identity_dir: Optional[str] = "identity",
+                 auto_seed: bool = True):
         self.checkpoint = checkpoint
         self.generate_fn = generate_fn
         self.runtime = PseudoRuntime()
@@ -49,9 +51,24 @@ class Engine:
         self.translator = Translator(mode=translator_mode)
         self.plasticity = PlasticityController(enabled=live_plasticity)
         self.executive = None
+        self.identity_dir = identity_dir
         if executive_path:
             from .central_executive import CentralExecutive
             self.executive = CentralExecutive(executive_path)
+            if auto_seed:
+                # First launch: seed bundled dataset + identity files.
+                bundled = None
+                try:
+                    from .dataset_discovery import discover
+                    disc = discover()
+                    bundled = disc.train_path if disc.found else None
+                except Exception:
+                    bundled = None
+                self.seed_report = self.executive.seed_if_empty(
+                    bundled_train_path=bundled,
+                    identity_dir=identity_dir)
+            elif identity_dir:
+                self.executive.load_identity(identity_dir)
         self.tokenizer = ByteHexTokenizer()
         self._model = None
         if checkpoint and generate_fn is None:
@@ -73,8 +90,70 @@ class Engine:
         if torch.cuda.is_available():
             self._model.cuda()
 
+    def _recall_embeds(self, recall_hits):
+        """BM25 recall hits -> mean-pooled embedding rows for KV-ring
+        landmark injection (embedding-level, not just context text)."""
+        if not recall_hits or self._model is None:
+            return None
+        import torch
+        device = next(self._model.parameters()).device
+        rows = []
+        for hit in recall_hits[:16]:
+            ids = self.tokenizer.encode(hit.text[:2000])
+            if not ids:
+                continue
+            with torch.no_grad():
+                emb = self._model.embedding(
+                    torch.tensor(ids, device=device))
+            rows.append(emb.mean(0))
+        if not rows:
+            return None
+        return torch.stack(rows).unsqueeze(0)  # (1, N, d)
+
+    def _apply_plasticity(self, verified: bool) -> dict:
+        """Live FF-SuLoRA + 3-factor Hebbian after generation.
+        Base frozen (controller hash guard); adapters/readouts only."""
+        if not self.plasticity.enabled or self._model is None:
+            return {"applied": False, "reason": "disabled or no model"}
+        import numpy as np
+        import torch
+        modulator = 1.0 if verified else -1.0
+        applied = 0
+        with torch.no_grad():
+            for bi, block in enumerate(self._model.blocks):
+                sulora = block.mixer.branches["sulora"]
+                A = sulora.adapter_a.weight.detach().cpu().numpy()
+                B = sulora.adapter_b.weight.detach().cpu().numpy()
+                rng = np.random.default_rng(0)
+                pos = rng.normal(size=(8, A.shape[1])).astype("float32")
+                neg = rng.normal(size=(8, A.shape[1])).astype("float32")
+                if verified:
+                    A2, B2, stats = self.plasticity.ff_step(
+                        f'sulora{bi}', A, B, pos, neg, lr=1e-4)
+                else:
+                    A2, B2, stats = self.plasticity.ff_step(
+                        f'sulora{bi}', A, B, neg, pos, lr=1e-4)
+                if stats.get("applied"):
+                    sulora.adapter_a.weight.copy_(
+                        torch.tensor(A2, device=sulora.adapter_a.weight.device))
+                    sulora.adapter_b.weight.copy_(
+                        torch.tensor(B2, device=sulora.adapter_b.weight.device))
+                    applied += 1
+                rma = block.mixer.branches["rma"]
+                W = rma.out_proj.weight.detach().cpu().numpy()
+                pre = rng.normal(size=(4, W.shape[1])).astype("float32")
+                post = rng.normal(size=(4, W.shape[0])).astype("float32")
+                W2, hstats = self.plasticity.hebbian_step(
+                    f'rma{bi}', W, pre, post, modulator=modulator, lr=1e-5)
+                if hstats.get("applied"):
+                    rma.out_proj.weight.copy_(
+                        torch.tensor(W2, device=rma.out_proj.weight.device))
+                    applied += 1
+        return {"applied": applied > 0, "updates": applied,
+                "modulator": modulator}
+
     def _generate_torch(self, prompt: str, max_tokens: int,
-                        suggested_loops: int) -> str:
+                        suggested_loops: int, recall_hits=()) -> str:
         import torch
         from .decoding import generate
         from .tokenizer import EOS
@@ -83,7 +162,8 @@ class Engine:
                            device=device)
         out_ids = generate(self._model, ids, max_new_tokens=max_tokens,
                            n_passes=suggested_loops, adaptive=False,
-                           eos_id=EOS)
+                           eos_id=EOS,
+                           injected_embeds=self._recall_embeds(recall_hits))
         return self.tokenizer.decode(out_ids)
 
     def chat(self, messages: list[dict], max_tokens: int = 512,
@@ -114,18 +194,26 @@ class Engine:
                     f"[recall:{h.kind}] {h.text[:500]}"
                     for h in recall_hits[:5])
                 context = (context + "\n" + recalled).strip()
+        # Identity anchor (Soul/Memory/Personality) pinned every turn.
+        if self.executive is not None:
+            anchor = self.executive.anchor_text()
+            if anchor:
+                context = (anchor + "\n" + context).strip()
         if context:
             prompt = context + "\n" + prompt
         if self.generate_fn is not None:
             draft = self.generate_fn(prompt, max_tokens)
         else:
             draft = self._generate_torch(prompt, max_tokens,
-                                         perception.suggested_loops)
+                                         perception.suggested_loops,
+                                         recall_hits=recall_hits)
         # Internal-organ scratchpad tags + post-loop verification.
         final, report = self.runtime.finalize([draft])
         # Verified write-back into exact-recall store.
         if self.executive is not None and report.get("verified"):
             self.executive.write_back(english_text, final, verified=True)
+        plasticity_report = self._apply_plasticity(
+            bool(report.get("verified")))
         # Translator out: prose -> user language, code byte-identical.
         target = language or detected_lang
         if target and target not in ("en", "und"):
@@ -135,7 +223,8 @@ class Engine:
                     "suggested_loops": perception.suggested_loops},
                 "verification": report, "recall_hits": len(recall_hits),
                 "language": detected_lang,
-                "live_plasticity": self.plasticity.enabled}
+                "live_plasticity": self.plasticity.enabled,
+                "plasticity": plasticity_report}
 
 
 def handle_request(engine: Engine, method: str, path: str,

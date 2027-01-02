@@ -169,6 +169,7 @@ class BM25Index:
         self._tf: dict[str, Counter] = {}
         self._df: Counter = Counter()
         self._avg_len = 0.0
+        self._total_len = 0
 
     def add(self, doc_id: str, text: str) -> None:
         if doc_id in self._docs:
@@ -176,6 +177,7 @@ class BM25Index:
         toks = _tokens(text)
         self._docs[doc_id] = text
         self._tf[doc_id] = Counter(toks)
+        self._total_len += len(toks)
         for term in self._tf[doc_id]:
             self._df[term] += 1
         self._recompute_avg()
@@ -183,7 +185,9 @@ class BM25Index:
     def remove(self, doc_id: str) -> None:
         if doc_id not in self._docs:
             return
-        for term in self._tf.pop(doc_id):
+        removed = self._tf.pop(doc_id)
+        self._total_len -= sum(removed.values())
+        for term in removed:
             self._df[term] -= 1
             if self._df[term] == 0:
                 del self._df[term]
@@ -191,11 +195,8 @@ class BM25Index:
         self._recompute_avg()
 
     def _recompute_avg(self) -> None:
-        if self._tf:
-            self._avg_len = sum(sum(c.values()) for c in self._tf.values()) \
-                / len(self._tf)
-        else:
-            self._avg_len = 0.0
+        # O(1) incremental: bulk ingestion of 188k rows must not be O(N^2).
+        self._avg_len = self._total_len / len(self._tf) if self._tf else 0.0
 
     def __len__(self) -> int:
         return len(self._docs)

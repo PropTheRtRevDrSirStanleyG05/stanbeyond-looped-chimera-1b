@@ -16,7 +16,8 @@ train = ["torch>=2.2", "bitsandbytes>=0.43"]
 # Optional: faster manifest-only dataset downloads (the app falls back
 # to the HF datasets-server rows API over stdlib urllib without it).
 dataset-download = ["huggingface_hub", "datasets"]
-liger = ["liger-kernel"]  # optional fused CE; see requirements.txt caveats
+liger = ["liger-kernel"]
+translator = ["argostranslate>=1.9"]  # offline code-safe translator
 
 [project.scripts]
 chimera1b-trainer-gui = "chimera1b.trainer_gui:main"
