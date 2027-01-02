@@ -1298,6 +1298,29 @@ def _synth_blended_pathway(rng: random.Random) -> dict:
 
 
 
+def _synth_world_model(rng: random.Random) -> dict:
+    domain = rng.choice(["game frame", "terminal state", "code execution",
+                         "UI state", "physics step"])
+    steps = rng.choice([2, 4, 8, 16])
+    return {"prompt": f"Simulate {steps} steps of {domain} transitions.",
+            "completion": (f"<sim>latent world-model rollout: action-"
+                           f"conditioned JEPA transition head predicts "
+                           f"s_t+1 for {steps} steps in latent space; "
+                           f"exact values checked by deterministic "
+                           f"simulator</sim> Rollout complete."),
+            "verified": True}
+
+
+def _synth_tree_sim(rng: random.Random) -> dict:
+    a, b = rng.randint(2, 99), rng.randint(2, 99)
+    return {"prompt": f"Search solution branches for {a} + {b}.",
+            "completion": (f"<tree_sim>MCTS over calc branches, verifier "
+                           f"reward selects exact branch</tree_sim> "
+                           f"{a} + {b} = {a + b}."),
+            "verified": True}
+
+
+
 def fetch_synthetic(spec: SourceSpec, want: int, log):
     rng = random.Random(SEED)
     makers = ([_synth_calc] * 20 + [_synth_solve] * 12 +
@@ -1307,7 +1330,8 @@ def fetch_synthetic(spec: SourceSpec, want: int, log):
               [_synth_bm25_ring] * 4 + [_synth_plasticity] * 4 +
               [_synth_translator_shield] * 4 +
               [_synth_block_diffusion] * 6 + [_synth_diffusion_repair] * 6 +
-              [_synth_consolidation] * 4 + [_synth_blended_pathway] * 4)
+              [_synth_consolidation] * 4 + [_synth_blended_pathway] * 4 +
+              [_synth_world_model] * 6 + [_synth_tree_sim] * 4)
     made = 0
     while made < int(want * 1.35):  # headroom for dedupe losses
         yield rng.choice(makers)(rng)

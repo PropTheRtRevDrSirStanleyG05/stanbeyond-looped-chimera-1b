@@ -452,6 +452,9 @@ if _HAS_TORCH:
             self.cfg = cfg
             self.pred_in = _lin(cfg.d_model, cfg.jepa_dim)
             self.pred_out = _lin(cfg.jepa_dim, cfg.d_model)
+            # World-model state-transition head (JEPA extension):
+            # s_{t+1} from (s_t, action), latent rollouts in-loop.
+            self.action_proj = _lin(cfg.d_model, cfg.jepa_dim)
             # EMA target projection: stored buffer, not trainable.
             self.register_buffer(
                 "ema_target", torch.randn(cfg.jepa_dim, cfg.d_model) * 0.02)
@@ -460,6 +463,21 @@ if _HAS_TORCH:
         def update_ema(self, momentum: float = 0.999) -> None:
             self.ema_target.mul_(momentum).add_(
                 self.pred_in.weight.detach(), alpha=1 - momentum)
+
+        def transition(self, latent, action=None):
+            nxt = torch.tanh(latent)
+            if action is not None:
+                nxt = nxt + torch.tanh(self.action_proj(action))
+            return nxt
+
+        def rollout_latent(self, x, actions):
+            """k-step latent rollout without decoding to bytes."""
+            latent = F.silu(self.pred_in(x))
+            states = []
+            for action in actions:
+                latent = self.transition(latent, action)
+                states.append(latent)
+            return states
 
         def forward(self, x, state, ctx):
             hidden = F.silu(self.pred_in(x))

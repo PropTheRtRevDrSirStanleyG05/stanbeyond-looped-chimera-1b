@@ -19,9 +19,9 @@ unroll export.
 
 | Quantity | Value |
 |---|---|
-| Stored parameters | **1,086,184,409** (~1.086B — slightly over 1B, definitively under 2B) |
+| Stored parameters | **1,095,621,593** (~1.086B — slightly over 1B, definitively under 2B) |
 | Trainable parameters | 1,074,898,675 |
-| Active per text sweep (1 pass through 6 blocks) | **468,082,649** (~468M) |
+| Active per text sweep (1 pass through 6 blocks) | **477,519,833** (~468M) |
 | d_model / unique blocks | 1536 / 6, looped 8–32× with ACT halting |
 | MoE | 1 shared + 8 routed SwiGLU experts, top-2, aux-loss-free balancing |
 | Attention | exactly one NoPE sparse layer, fixed 512-slot KV ring buffer |
@@ -264,10 +264,10 @@ facts), editable `identity/Soul.md`/`Memory.md`/`Personality.md`, BM25
 retrieval injection into the resident KV ring, code-safe translator
 (English + programming languages training), and opt-in live plasticity
 (Forward-Forward SuLoRA + three-factor Hebbian, base frozen). See
-docs/ARCHITECTURE.md. Stored 1,086,184,409 / active 468,082,649.
+docs/ARCHITECTURE.md. Stored 1,095,621,593 / active 477,519,833.
 
 Blended Chimera (3 unified pathways + JEPA), Chimera-LossSlice
 (auto density-gated), automatic long-context annealing (final 10%)
 and verification-grounded GRPO/RLOO RL (no critic) are implemented
 in the architecture; see docs/ARCHITECTURE.md. Stored
-1,086,184,409 / active 468,082,649 per text sweep.
+1,095,621,593 / active 477,519,833 per text sweep.

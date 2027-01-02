@@ -247,7 +247,7 @@ def parameter_accounting(cfg: ChimeraConfig) -> dict:
         # RMA: q/k/v projections + output projection.
         "rma": 4 * d * cfg.rma_dim,
         # JEPA predictor MLP (in/out).  EMA target counted separately below.
-        "jepa_predictor": 2 * d * cfg.jepa_dim,
+        "jepa_predictor": 3 * d * cfg.jepa_dim,  # +action transition head
         # Learned branch mixing gate over the nine branches (+bias).
         "branch_gate": d * cfg.n_mixer_branches + cfg.n_mixer_branches,
         # Low-rank AdaLN: loop embedding -> bottleneck -> shift/scale for
