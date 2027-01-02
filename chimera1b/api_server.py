@@ -43,6 +43,7 @@ class Engine:
                  live_plasticity: bool = False,
                  generation_mode: str = "autoregressive",
                  grammar_mode: str | None = None,
+                 decode_strategy: str = "standard",  # standard|speculative|contrastive
                  live_consolidation: bool = False,
                  identity_dir: Optional[str] = "identity",
                  auto_seed: bool = True):
@@ -55,6 +56,7 @@ class Engine:
         self.plasticity = PlasticityController(enabled=live_plasticity)
         self.generation_mode = generation_mode
         self.grammar_mode = grammar_mode
+        self.decode_strategy = decode_strategy
         from .config import ChimeraConfig
         self._model_cfg = ChimeraConfig()
         if self.grammar_mode is None and \
@@ -177,6 +179,17 @@ class Engine:
         if self.generation_mode in ("block_diffusion",
                                     "ar_diffusion_repair"):
             return self._generate_diffusion(prompt, max_tokens, ids)
+        if self.decode_strategy == "speculative":
+            from .decoding import self_speculative_generate
+            gen, _stats = self_speculative_generate(
+                self._model, ids, max_new_tokens=max_tokens)
+            return self.tokenizer.decode(gen)
+        if self.decode_strategy == "contrastive":
+            from .decoding import contrastive_generate
+            gen = contrastive_generate(
+                self._model, ids, max_new_tokens=max_tokens)
+            return self.tokenizer.decode(
+                gen[0] if isinstance(gen, tuple) else gen)
         out_ids = generate(self._model, ids, max_new_tokens=max_tokens,
                            grammar_mode=self.grammar_mode,
                            n_passes=suggested_loops, adaptive=False,
