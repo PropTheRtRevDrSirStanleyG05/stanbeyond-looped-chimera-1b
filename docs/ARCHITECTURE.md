@@ -58,9 +58,9 @@ unique blocks at d_model 1536 and a byte-level vocabulary:
 | Audio projection + norm | 984,576 |
 | JEPA EMA targets (stored, non-trainable) | 9,437,184 |
 | Final norm | 1,536 |
-| **Stored total** | **1,084,335,907** |
+| **Stored total** | **1,086,258,161** |
 | **Trainable total** | **1,074,898,675** |
-| **Active per text sweep** | **532,257,571** |
+| **Active per text sweep** | **534,179,825** |
 
 Definitions: *stored* = everything in a checkpoint including JEPA EMA
 buffers and router biases; *trainable* = stored minus those buffers;
@@ -134,7 +134,7 @@ is present — that a constructed model matches the accounting exactly.
 ## 3. Pseudo-AI runtime (minus the 100M core)
 
 The full Pseudo-AI architecture wraps the core; its former 100M reasoning
-core is removed because this ~1.08B model replaces it.
+core is removed because this ~1.09B model replaces it.
 
 - **Pre-loop:** deterministic perception (intent, numeric/date/unit
   parsing, loop-count suggestion) + BM25 retrieval injection with `<cite>`
@@ -173,7 +173,7 @@ core is removed because this ~1.08B model replaces it.
 - `.chimera_state` curriculum cartridges and the strict
   entailment-abstention gate — standalone-risky; tutoring experts +
   cite/calc formatting instead.
-- Micro dry-run model — the full ~1.08B config is the model. Tiny dims
+- Micro dry-run model — the full ~1.09B config is the model. Tiny dims
   exist only as `tiny_test_fixture()`, labeled test-only, never presented
   as a model size or training stage.
 
@@ -461,3 +461,38 @@ exposed). Per-source failures (gated etc.) are recorded, not fatal;
 The GUI button is threaded with a status label; on success the
 completed file joins the user's dataset list and the bundled-base
 checkbox is unchecked to avoid double-counting.
+
+## v0.3.0 design round (2027-01-01)
+
+- **Internal Pseudo-AI organs** (`chimera1b/internal_pseudo.py`,
+  1,922,254 params): arithmetic (NALU-style soft op selection),
+  interval, probabilistic (latent rollout; uncertainty biases ACT
+  halting), and grammar (logit bias) organs act on hidden state every
+  sweep, mixed by a learned symbolic-priority gate. Physical in-graph
+  parts, not callable tools/plugins. New totals: **1,086,258,161
+  stored / 534,179,825 active per text sweep**.
+- **CentralExecutive** (`chimera1b/central_executive.py`): mmap
+  `.obrain` disk exact-recall store inside the model runtime (minus
+  the former 100M reasoning core). Corpus: bundled dataset,
+  user-added datasets, past successful (verified) completions,
+  user-added facts. Neural-first: recall only above threshold, iterate
+  before responding, synthesize never dump raw; verified write-back;
+  NegativeMemory warnings; BM25 + HDC signatures.
+- **Identity files**: user-customizable `identity/Soul.md` (pinned to
+  4 sink slots + anchor), `Memory.md`, `Personality.md`.
+- **BM25 KV-ring injection**: retrieved document embeddings occupy
+  extra landmark slots in the resident 512-slot ring, always visible
+  to the sparse-attention layer (`injected_embeds`).
+- **Code-safe translator** (`chimera1b/translator.py`): train/generate
+  English + programming languages only; prose translated around
+  shielded code/hex/tags/paths/asm with verified placeholder restore
+  (fail-safe: original returned). Modes off/passthrough/offline
+  (Argos)/web (explicit endpoint only).
+- **Live plasticity** (`chimera1b/plasticity.py`, opt-in toggle):
+  Forward-Forward goodness on SuLoRA adapters + three-factor Hebbian
+  (modulator = verification/surprise) on RMA/ESN readouts; base frozen
+  (hash-guarded), drift budget with rollback. Does not replace
+  backprop training.
+- Synthetic dataset traces now teach internal-organ activation,
+  executive recall iteration, BM25 ring injection, plasticity, and
+  translator shielding instead of tool-call framing.

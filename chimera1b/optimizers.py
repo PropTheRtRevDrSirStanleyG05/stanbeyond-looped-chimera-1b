@@ -233,6 +233,44 @@ def parameter_shapes(cfg: ChimeraConfig) -> list[tuple[str, tuple, bool]]:
         ("audio_proj.weight", (d, cfg.audio_frame_samples), True),
         ("audio_norm.weight", (d,), True),
     ]
+    if cfg.internal_pseudo:
+        r = min(cfg.internal_pseudo_rank, d)
+        k, bf, v = 16, 16, cfg.vocab_size
+        for organ in ("arithmetic", "interval", "probabilistic",
+                      "grammar"):
+            shapes += [
+                (f"organs.{organ}.down.weight", (r, d), True),
+                (f"organs.{organ}.up.weight", (d, r), True),
+                (f"organs.{organ}.gate_head.weight", (1, r), True),
+                (f"organs.{organ}.gate_head.bias", (1,), True),
+            ]
+        shapes += [
+            ("organs.arithmetic.operand_head.weight", (2*k, r), True),
+            ("organs.arithmetic.operand_head.bias", (2*k,), True),
+            ("organs.arithmetic.op_gate_head.weight", (6, r), True),
+            ("organs.arithmetic.op_gate_head.bias", (6,), True),
+            ("organs.arithmetic.result_encoder.weight", (r, k), True),
+            ("organs.arithmetic.result_encoder.bias", (r,), True),
+            ("organs.interval.center_head.weight", (k, r), True),
+            ("organs.interval.center_head.bias", (k,), True),
+            ("organs.interval.raw_width_head.weight", (k, r), True),
+            ("organs.interval.raw_width_head.bias", (k,), True),
+            ("organs.interval.interval_encoder.weight", (r, 3*k), True),
+            ("organs.interval.interval_encoder.bias", (r,), True),
+            ("organs.probabilistic.mean_head.weight", (r, r), True),
+            ("organs.probabilistic.mean_head.bias", (r,), True),
+            ("organs.probabilistic.logvar_head.weight", (r, r), True),
+            ("organs.probabilistic.logvar_head.bias", (r,), True),
+            ("organs.probabilistic.transition.weight", (r, r), True),
+            ("organs.probabilistic.transition.bias", (r,), True),
+            ("organs.grammar.bracket_proj.weight", (r, bf), True),
+            ("organs.grammar.bracket_proj.bias", (r,), True),
+            ("organs.grammar.logit_bias_head.weight", (v, r), True),
+            ("organs.grammar.logit_bias_head.bias", (v,), True),
+            ("organs.priority.down.weight", (r, d), True),
+            ("organs.priority.gate_head.weight", (4, r), True),
+            ("organs.priority.gate_head.bias", (4,), True),
+        ]
     return shapes
 
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stanbeyond-looped-chimera-1b"
-version = "0.2.1"
+version = "0.3.0"
 description = "STANBEYOND Looped Chimera 1B: slightly-over-1B fully recurrent Chimera MoE, adaptively looped, with Pseudo-AI deterministic runtime"
 readme = "README.md"
 license = { text = "MIT" }

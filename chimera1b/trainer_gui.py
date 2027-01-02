@@ -62,6 +62,13 @@ class GuiSettings:
     activation_checkpoint: str = "cpu_offload"
     use_chunked_ce: bool = True
     use_liger: bool = False
+    # v0.3.0 design round toggles
+    internal_pseudo: bool = True
+    central_executive: bool = True
+    bm25_ring_injection: bool = True
+    translator_mode: str = "off"  # off|passthrough|offline|web
+    live_plasticity: bool = False
+    identity_dir: str = ""  # Soul.md/Memory.md/Personality.md folder
 
     def validate(self) -> list[str]:
         """Human-readable problems; empty list means ready to train."""
@@ -96,6 +103,10 @@ class GuiSettings:
             problems.append(
                 "Activation checkpoint should be one of "
                 f"{ACTIVATION_CHECKPOINT_MODES}.")
+        if self.translator_mode not in ("off", "passthrough",
+                                        "offline", "web"):
+            problems.append("Translator mode should be "
+                            "off/passthrough/offline/web.")
         if self.low_rank_rank not in (64, 128, 256):
             problems.append("Low-rank rank should be 64/128/256.")
         return problems
@@ -336,6 +347,11 @@ def main() -> None:  # pragma: no cover - requires a display
     ckpt_var = tk.StringVar(value="cpu_offload")
     chunked_ce_var = tk.BooleanVar(value=True)
     liger_var = tk.BooleanVar(value=False)
+    organs_var = tk.BooleanVar(value=True)
+    executive_var = tk.BooleanVar(value=True)
+    bm25_ring_var = tk.BooleanVar(value=True)
+    plasticity_var = tk.BooleanVar(value=False)
+    translator_var = tk.StringVar(value="off")
     vram_var = tk.StringVar()
     use_base_var = tk.BooleanVar(value=discovery.found)
     exclude_nc_var = tk.BooleanVar(value=False)
@@ -545,6 +561,31 @@ def main() -> None:  # pragma: no cover - requires a display
         frame, text="Liger-Kernel fused CE (optional, Linux/Triton)",
         variable=liger_var).grid(row=row, column=1, sticky="w")
     row += 1
+    ttk.Label(frame, text="Internal Pseudo-AI organs:").grid(
+        row=row, column=0, sticky="w")
+    ttk.Checkbutton(frame, text="Organs in-graph (not tools)",
+                    variable=organs_var).grid(row=row, column=1,
+                                              sticky="w")
+    ttk.Checkbutton(frame, text="CentralExecutive exact recall",
+                    variable=executive_var).grid(row=row, column=2,
+                                                 sticky="w")
+    row += 1
+    ttk.Checkbutton(frame, text="BM25 injection into KV ring",
+                    variable=bm25_ring_var).grid(row=row, column=1,
+                                                 sticky="w")
+    ttk.Checkbutton(
+        frame, text="Live Local Plasticity (FF-SuLoRA + 3-Factor Hebbian)",
+        variable=plasticity_var).grid(row=row, column=2, sticky="w")
+    row += 1
+    ttk.Label(frame, text="Translator (code-safe):").grid(
+        row=row, column=0, sticky="w")
+    ttk.Combobox(frame, textvariable=translator_var, state="readonly",
+                 values=["off", "passthrough", "offline", "web"],
+                 width=14).grid(row=row, column=1, sticky="w")
+    ttk.Label(frame, text="Identity: identity/Soul.md, Memory.md, "
+                          "Personality.md (editable)").grid(
+        row=row, column=2, sticky="w")
+    row += 1
 
     def current_settings() -> GuiSettings:
         try:
@@ -565,7 +606,12 @@ def main() -> None:  # pragma: no cover - requires a display
             low_rank_rank=int(rank_var.get()),
             activation_checkpoint=ckpt_var.get(),
             use_chunked_ce=bool(chunked_ce_var.get()),
-            use_liger=bool(liger_var.get()))
+            use_liger=bool(liger_var.get()),
+            internal_pseudo=bool(organs_var.get()),
+            central_executive=bool(executive_var.get()),
+            bm25_ring_injection=bool(bm25_ring_var.get()),
+            translator_mode=translator_var.get(),
+            live_plasticity=bool(plasticity_var.get()))
 
     def refresh_vram(*_args) -> None:
         vram_var.set(current_settings().vram_estimate_text())

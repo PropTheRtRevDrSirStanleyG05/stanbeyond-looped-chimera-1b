@@ -25,6 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Optional
 
 from .pseudo_runtime import PseudoRuntime
+from .translator import Translator, detect_language
+from .plasticity import PlasticityController
 from .tokenizer import ByteHexTokenizer
 
 MODEL_ID = "stanbeyond-looped-chimera-1b"
@@ -35,10 +37,21 @@ class Engine:
     injectable for tests; the default with a checkpoint uses torch."""
 
     def __init__(self, checkpoint: Optional[str] = None,
-                 generate_fn: Optional[Callable[[str, int], str]] = None):
+                 generate_fn: Optional[Callable[[str, int], str]] = None,
+                 translator_mode: str = "off",
+                 executive_path: Optional[str] = None,
+                 live_plasticity: bool = False):
         self.checkpoint = checkpoint
         self.generate_fn = generate_fn
         self.runtime = PseudoRuntime()
+        # Code-safe translator: model trains/generates English+code;
+        # prose is translated around it, code never touched.
+        self.translator = Translator(mode=translator_mode)
+        self.plasticity = PlasticityController(enabled=live_plasticity)
+        self.executive = None
+        if executive_path:
+            from .central_executive import CentralExecutive
+            self.executive = CentralExecutive(executive_path)
         self.tokenizer = ByteHexTokenizer()
         self._model = None
         if checkpoint and generate_fn is None:
@@ -73,7 +86,8 @@ class Engine:
                            eos_id=EOS)
         return self.tokenizer.decode(out_ids)
 
-    def chat(self, messages: list[dict], max_tokens: int = 512) -> dict:
+    def chat(self, messages: list[dict], max_tokens: int = 512,
+             language: Optional[str] = None) -> dict:
         """Full Pseudo-AI path around one generation.  Raises
         ``RuntimeError`` with a clear message when no weights are loaded."""
         if not self.ready:
@@ -85,7 +99,21 @@ class Engine:
             f"<{m.get('role', 'user')}>{m.get('content', '')}"
             for m in messages) + "\n<assistant>"
         user_text = messages[-1].get("content", "") if messages else ""
-        perception, context = self.runtime.pre_loop_context(user_text)
+        # Translator in: non-English prose -> English, code shielded.
+        detected_lang, _conf = detect_language(user_text)
+        english_text = self.translator.translate_in(user_text)
+        perception, context = self.runtime.pre_loop_context(english_text)
+        # CentralExecutive exact recall: iterate before responding;
+        # cold path (None) = generate from scratch, neural-first.
+        recall_hits = []
+        if self.executive is not None:
+            result = self.executive.iterate(english_text, rounds=3)
+            recall_hits = result.hits if result else []
+            if recall_hits:
+                recalled = "\n".join(
+                    f"[recall:{h.kind}] {h.text[:500]}"
+                    for h in recall_hits[:5])
+                context = (context + "\n" + recalled).strip()
         if context:
             prompt = context + "\n" + prompt
         if self.generate_fn is not None:
@@ -93,12 +121,21 @@ class Engine:
         else:
             draft = self._generate_torch(prompt, max_tokens,
                                          perception.suggested_loops)
-        # Mid-loop tool tags + post-loop central executive.
+        # Internal-organ scratchpad tags + post-loop verification.
         final, report = self.runtime.finalize([draft])
+        # Verified write-back into exact-recall store.
+        if self.executive is not None and report.get("verified"):
+            self.executive.write_back(english_text, final, verified=True)
+        # Translator out: prose -> user language, code byte-identical.
+        target = language or detected_lang
+        if target and target not in ("en", "und"):
+            final = self.translator.translate_out(final, target)
         return {"content": final, "perception": {
                     "intent": perception.intent,
                     "suggested_loops": perception.suggested_loops},
-                "verification": report}
+                "verification": report, "recall_hits": len(recall_hits),
+                "language": detected_lang,
+                "live_plasticity": self.plasticity.enabled}
 
 
 def handle_request(engine: Engine, method: str, path: str,
@@ -115,8 +152,9 @@ def handle_request(engine: Engine, method: str, path: str,
             return 400, {"error": {"message": "messages[] required",
                                    "type": "invalid_request"}}
         try:
-            result = engine.chat(messages,
-                                 max_tokens=int(body.get("max_tokens", 512)))
+            result = engine.chat(
+                messages, max_tokens=int(body.get("max_tokens", 512)),
+                language=body.get("language"))
         except RuntimeError as exc:
             return 503, {"error": {"message": str(exc),
                                    "type": "model_not_loaded"}}
@@ -132,7 +170,9 @@ def handle_request(engine: Engine, method: str, path: str,
                 "finish_reason": "stop",
             }],
             "chimera": {"perception": result["perception"],
-                        "verification": result["verification"]},
+                        "verification": result["verification"],
+                        "recall_hits": result.get("recall_hits", 0),
+                        "language": result.get("language", "en")},
         }
     return 404, {"error": {"message": f"unknown route {method} {path}",
                            "type": "not_found"}}
@@ -174,11 +214,21 @@ def main() -> None:  # pragma: no cover - long-running server
         description="STANBEYOND Looped Chimera 1B OpenAI-compatible server")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--translator", default="off",
+                        choices=["off", "passthrough", "offline", "web"],
+                        help="code-safe translator mode")
+    parser.add_argument("--executive", default=None,
+                        help="CentralExecutive .obrain store path")
+    parser.add_argument("--live-plasticity", action="store_true",
+                        help="FF-SuLoRA + 3-factor Hebbian live adaptation")
     parser.add_argument("--checkpoint", default=None,
                         help="trained .pt checkpoint (omit to run the "
                              "honest no-weights stub)")
     args = parser.parse_args()
-    engine = Engine(checkpoint=args.checkpoint)
+    engine = Engine(checkpoint=args.checkpoint,
+                    translator_mode=args.translator,
+                    executive_path=args.executive,
+                    live_plasticity=args.live_plasticity)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(engine))
     print(f"Serving {MODEL_ID} on http://{args.host}:{args.port}/v1 "
           f"(weights loaded: {engine.ready})")

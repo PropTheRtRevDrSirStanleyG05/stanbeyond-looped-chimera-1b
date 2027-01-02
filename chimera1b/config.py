@@ -29,7 +29,7 @@ vocabulary:
 Stanley then ruled the model "can be slightly over 1B, just needs to be
 definitively under 2B", so the headroom was spent where it helps most --
 routed-expert capacity (moe_inter 2912 -> 3200) -- landing the *computed*
-totals at ~1.084B stored / ~532M active per text sweep: slightly over 1B,
+totals at ~1.086B stored / ~534M active per text sweep: slightly over 1B,
 definitively under 2B, and still trainable on an 8GB RTX 3070 with bf16
 weights/gradients + (paged) 8-bit AdamW + gradient checkpointing (VRAM
 arithmetic in docs/ARCHITECTURE.md).  ``parameter_accounting()``
@@ -137,6 +137,19 @@ class ChimeraConfig:
     ce_z_loss_weight: float = 0.0
     logit_softcap: float = 0.0      # 0 = off
     use_liger: bool = False
+
+    # Internal Pseudo-AI organs (physical in-graph parts, v0.3.0):
+    # arithmetic/interval/probabilistic/grammar organs act on hidden
+    # state every sweep; uncertainty biases ACT halting.
+    internal_pseudo: bool = True
+    internal_pseudo_rank: int = 128
+    # CentralExecutive disk exact recall + BM25 KV-ring injection,
+    # code-safe translator, live plasticity (FF-SuLoRA + 3-factor
+    # Hebbian). Runtime features; no stored parameters.
+    central_executive: bool = True
+    bm25_ring_injection: bool = True
+    translator_mode: str = "off"   # off|passthrough|offline|web
+    live_plasticity: bool = False  # opt-in toggle, base frozen
 
     def __post_init__(self) -> None:
         assert self.ring_sink_slots + self.ring_sliding_slots \
@@ -271,9 +284,18 @@ def parameter_accounting(cfg: ChimeraConfig) -> dict:
     jepa_ema_targets = cfg.n_blocks * d * cfg.jepa_dim
     router_biases = cfg.n_blocks * cfg.n_routed_experts
 
+    # Internal Pseudo-AI organs: one shared organ stack applied every
+    # sweep (stored once, active every sweep).
+    if cfg.internal_pseudo:
+        from .internal_pseudo import internal_pseudo_param_count
+        internal_pseudo = internal_pseudo_param_count(
+            d, rank=min(cfg.internal_pseudo_rank, d),
+            vocab_size=cfg.vocab_size)
+    else:
+        internal_pseudo = 0
     stored_total = (
         embedding + loop_embedding + final_norm + attention + vision + audio
-        + jepa_ema_targets + cfg.n_blocks * per_block
+        + jepa_ema_targets + cfg.n_blocks * per_block + internal_pseudo
     )
     trainable_total = stored_total - jepa_ema_targets - router_biases
 
@@ -302,6 +324,7 @@ def parameter_accounting(cfg: ChimeraConfig) -> dict:
         "trainable_total": trainable_total,
         "active_per_text_sweep": active_per_text_sweep,
         "inactive_routed_expert_params": inactive_experts,
+        "internal_pseudo_organs": internal_pseudo,
     }
 
 

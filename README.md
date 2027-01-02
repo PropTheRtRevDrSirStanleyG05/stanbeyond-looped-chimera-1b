@@ -19,9 +19,9 @@ unroll export.
 
 | Quantity | Value |
 |---|---|
-| Stored parameters | **1,084,335,907** (~1.084B — slightly over 1B, definitively under 2B) |
+| Stored parameters | **1,086,258,161** (~1.086B — slightly over 1B, definitively under 2B) |
 | Trainable parameters | 1,074,898,675 |
-| Active per text sweep (1 pass through 6 blocks) | **532,257,571** (~532M) |
+| Active per text sweep (1 pass through 6 blocks) | **534,179,825** (~534M) |
 | d_model / unique blocks | 1536 / 6, looped 8–32× with ACT halting |
 | MoE | 1 shared + 8 routed SwiGLU experts, top-2, aux-loss-free balancing |
 | Attention | exactly one NoPE sparse layer, fixed 512-slot KV ring buffer |
@@ -79,7 +79,7 @@ Sequential scans remain for single-token generation.
 
 Rejected by design: `.chimera_state` curriculum cartridges and a strict
 entailment-abstention gate (standalone-risky; tutoring experts + cite/calc
-formatting instead), and any micro dry-run model — the full ~1.08B config
+formatting instead), and any micro dry-run model — the full ~1.09B config
 is the model (tiny dimensions exist only as a labeled unit-test fixture).
 
 ## Quick start
@@ -254,3 +254,14 @@ preserved) and is not for commercial use where those rows are
 included — exclude them with the GUI checkbox /
 `exclude_noncommercial=True`, or filter by the `license` field.
 Attribution for every source is in `dataset/DATASET_CARD.md`.
+
+
+## v0.3.0 design round
+
+Internal Pseudo-AI organs in-graph (not tools), CentralExecutive disk
+exact recall (bundled + user datasets + verified completions + user
+facts), editable `identity/Soul.md`/`Memory.md`/`Personality.md`, BM25
+retrieval injection into the resident KV ring, code-safe translator
+(English + programming languages training), and opt-in live plasticity
+(Forward-Forward SuLoRA + three-factor Hebbian, base frozen). See
+docs/ARCHITECTURE.md. Stored 1,086,258,161 / active 534,179,825.

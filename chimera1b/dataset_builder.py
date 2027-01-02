@@ -1179,11 +1179,86 @@ def _synth_fim(rng: random.Random) -> dict:
             "completion": middle, "verified": False}
 
 
+
+# --- internal-organ synthetic traces (Pseudo-AI as physical parts) -------
+# These teach the model that calculator/recall/verification are internal
+# organs acting on hidden state every loop, NOT external tools it calls.
+
+def _synth_organ(rng: random.Random) -> dict:
+    from .pseudo_runtime import calculate, format_number
+    a, b = rng.randint(3, 999), rng.randint(3, 99)
+    op = rng.choice(["+", "-", "*"])
+    expr = f"{a} {op} {b}"
+    value = calculate(expr)
+    organ = {"+" : "arithmetic-add", "-": "arithmetic-sub",
+             "*": "arithmetic-mul"}[op]
+    return {"prompt": f"What is {expr}?",
+            "completion": (f"<latent_step>internal {organ} organ: operands "
+                           f"{a}, {b}; gate open; result written to hidden "
+                           f"state</latent_step> {expr} = "
+                           f"{format_number(value)}."),
+            "verified": True}
+
+
+def _synth_executive_recall(rng: random.Random) -> dict:
+    fact_name = rng.choice(["ring buffer slots", "vocabulary size",
+                            "macro-blocks", "routed experts",
+                            "sink slots", "landmark slots"])
+    value = {"ring buffer slots": 512, "vocabulary size": 640,
+             "macro-blocks": 6, "routed experts": 8,
+             "sink slots": 4, "landmark slots": 256}[fact_name]
+    return {"prompt": f"How many {fact_name} does the architecture use?",
+            "completion": (f"<latent_step>CentralExecutive exact recall: "
+                           f"hit above threshold; iterate once; synthesize, "
+                           f"do not dump raw</latent_step> The architecture "
+                           f"uses {value} {fact_name}."),
+            "verified": True}
+
+
+def _synth_bm25_ring(rng: random.Random) -> dict:
+    term = rng.choice(["gated delta", "liquid decay", "surprise landmark",
+                       "aux-loss-free routing", "ponder loss"])
+    return {"prompt": f"Explain {term} using the retrieved context.",
+            "completion": (f"<latent_step>BM25 retrieval injected into "
+                           f"resident KV ring landmark slots; attend over "
+                           f"injected slots</latent_step> Based on the "
+                           f"injected context, {term} is handled inside the "
+                           f"recurrence, not by an external call."),
+            "verified": False}
+
+
+def _synth_plasticity(rng: random.Random) -> dict:
+    verdict = rng.choice(["verified", "rejected"])
+    sign = "raise" if verdict == "verified" else "lower"
+    return {"prompt": f"The last completion was {verdict}. Adapt.",
+            "completion": (f"<latent_step>Forward-Forward goodness on SuLoRA "
+                           f"adapters: {sign} goodness; three-factor Hebbian "
+                           f"modulator {'+1' if verdict=='verified' else '-1'}; "
+                           f"base weights frozen</latent_step> Adaptation "
+                           f"applied to adapters only."),
+            "verified": True}
+
+
+def _synth_translator_shield(rng: random.Random) -> dict:
+    code = rng.choice(["def f(x):\n    return x * 2",
+                       "mov rax, 0x2A\nret",
+                       "for i in range(4):\n    print(i)"])
+    return {"prompt": ("Translate the explanation, keep code untouched:\n"
+                       f"This doubles the value.\n```\n{code}\n```"),
+            "completion": (f"<latent_step>translator shields fenced code; "
+                           f"prose only</latent_step> This doubles the "
+                           f"value.\n```\n{code}\n```"),
+            "verified": True}
+
+
 def fetch_synthetic(spec: SourceSpec, want: int, log):
     rng = random.Random(SEED)
-    makers = ([_synth_calc] * 28 + [_synth_solve] * 16 +
-              [_synth_verify] * 16 + [_synth_cite] * 14 +
-              [_synth_latent] * 12 + [_synth_fim] * 14)
+    makers = ([_synth_calc] * 20 + [_synth_solve] * 12 +
+              [_synth_verify] * 12 + [_synth_cite] * 10 +
+              [_synth_latent] * 8 + [_synth_fim] * 10 +
+              [_synth_organ] * 10 + [_synth_executive_recall] * 6 +
+              [_synth_bm25_ring] * 4 + [_synth_plasticity] * 4 +
+              [_synth_translator_shield] * 4)
     made = 0
     while made < int(want * 1.35):  # headroom for dedupe losses
         yield rng.choice(makers)(rng)

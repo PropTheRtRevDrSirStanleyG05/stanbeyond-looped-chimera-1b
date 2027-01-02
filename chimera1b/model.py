@@ -55,6 +55,7 @@ from .kernels import (chunkwise_delta_rule, chunkwise_diagonal_recurrence,
                       chunkwise_linear_attention)
 from .losses import chunked_cross_entropy
 from .pseudo_runtime import RingBufferSlots
+from .internal_pseudo import InternalPseudoOrgans
 
 
 def _block_output_selector(path) -> bool:
@@ -643,7 +644,7 @@ if _HAS_TORCH:
             return out.transpose(1, 2).reshape(
                 q.shape[0], q.shape[2], cfg.attn_q_dim)
 
-        def forward(self, x, surprise=None):
+        def forward(self, x, surprise=None, injected=None):
             """Sequence forward with ring-buffer visibility mask: each
             position attends to sink slots, the last ``sliding`` positions,
             and the top-surprise landmark positions (causal)."""
@@ -684,6 +685,23 @@ if _HAS_TORCH:
             sink_mask = torch.ones(B, T, cfg.ring_sink_slots,
                                    dtype=torch.bool, device=x.device)
             mask = torch.cat([sink_mask, visible], dim=2).unsqueeze(1)
+            if injected is not None and injected.shape[1] > 0:
+                # BM25/CentralExecutive retrieval injection: retrieved
+                # document embeddings occupy extra landmark slots in
+                # the resident KV ring, always visible.
+                ih = self.norm(injected)
+                ik = self.k_proj(ih).view(
+                    B, -1, cfg.attn_kv_heads, cfg.attn_head_dim
+                ).transpose(1, 2)
+                iv = self.v_proj(ih).view(
+                    B, -1, cfg.attn_kv_heads, cfg.attn_head_dim
+                ).transpose(1, 2)
+                k_full = torch.cat([k_full, ik], dim=2)
+                v_full = torch.cat([v_full, iv], dim=2)
+                inj_mask = torch.ones(
+                    B, 1, T, injected.shape[1], dtype=torch.bool,
+                    device=x.device)
+                mask = torch.cat([mask, inj_mask], dim=3)
             attended = self._attend(q, k_full, v_full, mask)
             gated = attended * torch.sigmoid(self.gate_proj(h))
             return x + self.o_proj(gated)
@@ -762,6 +780,12 @@ if _HAS_TORCH:
             self.blocks = nn.ModuleList(
                 MacroBlock(cfg) for _ in range(cfg.n_blocks))
             self.attention = SparseAttention(cfg)
+            # Internal Pseudo-AI organs: physical in-graph parts acting
+            # on hidden state every sweep (not callable tools).
+            self.organs = InternalPseudoOrgans(
+                cfg.d_model,
+                rank=min(cfg.internal_pseudo_rank, cfg.d_model),
+                vocab_size=cfg.vocab_size) if cfg.internal_pseudo else None
             self.final_norm = RMSNorm(cfg.d_model)
             # Encoder-free vision: single linear patch projection +
             # factorized 2D coordinate embeddings + norm.  No ViT, no mmproj.
@@ -844,12 +868,22 @@ if _HAS_TORCH:
                 for key, value in aux.items():
                     aux_all[f"block{i}.{key}"] = value
             mean_halt = torch.stack(halt_probs).mean(0)  # (B,T)
+            if self.organs is not None:
+                x, organ_aux = self.organs(x)
+                # Probabilistic/interval uncertainty biases ACT: high
+                # uncertainty -> keep looping (halt_bias <= 0).
+                mean_halt = torch.sigmoid(
+                    torch.logit(mean_halt.clamp(1e-6, 1 - 1e-6))
+                    + organ_aux["halt_bias"])
+                aux_all["organs.uncertainty"] = organ_aux["uncertainty"]
+                aux_all["organs.gates"] = organ_aux["organ_gates"]
+                aux_all["organs.logit_bias"] = organ_aux["logit_bias"]
             return x, new_states, mean_halt, aux_all
 
         def forward(self, input_ids=None, *, inputs_embeds=None,
                     n_passes: Optional[int] = None, adaptive: bool = False,
                     states=None, labels=None, return_aux: bool = False,
-                    return_logits: bool = True):
+                    return_logits: bool = True, injected_embeds=None):
             cfg = self.cfg
             if inputs_embeds is None:
                 if input_ids is None:
@@ -902,12 +936,18 @@ if _HAS_TORCH:
                 if key.endswith("titans.surprise"):
                     surprise = value if surprise is None else \
                         torch.maximum(surprise, value)
-            x = self.attention(x, surprise=surprise)
+            x = self.attention(
+                x, surprise=surprise,
+                injected=injected_embeds if cfg.bm25_ring_injection
+                else None)
             hidden = self.final_norm(x)
             # Training passes return_logits=False so chunked CE never
             # materializes full [B*T, vocab] logits at all.
             logits = F.linear(hidden, self.embedding.weight) \
                 if return_logits or not self.use_chunked_ce else None
+            if logits is not None and "organs.logit_bias" in aux_all:
+                # Grammar organ logit bias (internal, learned).
+                logits = logits + aux_all["organs.logit_bias"]
 
             result = {"logits": logits, "hidden": hidden, "states": states,
                       "passes_used": passes_used,
