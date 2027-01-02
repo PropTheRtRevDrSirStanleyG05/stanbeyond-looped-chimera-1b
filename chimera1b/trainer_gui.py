@@ -371,6 +371,10 @@ def main() -> None:  # pragma: no cover - requires a display
     bm25_ring_var = tk.BooleanVar(value=True)
     plasticity_var = tk.BooleanVar(value=False)
     translator_var = tk.StringVar(value="off")
+    media_var = tk.BooleanVar(value=False)
+    media_stream_var = tk.BooleanVar(value=True)
+    generation_var = tk.StringVar(value="autoregressive")
+    consolidation_var = tk.BooleanVar(value=False)
     vram_var = tk.StringVar()
     use_base_var = tk.BooleanVar(value=discovery.found)
     exclude_nc_var = tk.BooleanVar(value=False)
@@ -605,6 +609,23 @@ def main() -> None:  # pragma: no cover - requires a display
                           "Personality.md (editable)").grid(
         row=row, column=2, sticky="w")
     row += 1
+    ttk.Checkbutton(frame, text="Media diffusion render panel",
+                    variable=media_var).grid(row=row, column=1,
+                                             sticky="w")
+    ttk.Checkbutton(frame, text="Stream frames direct to disk (mp4)",
+                    variable=media_stream_var).grid(
+                        row=row, column=2, sticky="w")
+    row += 1
+    ttk.Label(frame, text="Generation mode:").grid(
+        row=row, column=0, sticky="w")
+    ttk.Combobox(frame, textvariable=generation_var, state="readonly",
+                 values=["autoregressive", "block_diffusion",
+                         "ar_diffusion_repair"], width=20).grid(
+                             row=row, column=1, sticky="w")
+    ttk.Checkbutton(frame, text="Live consolidation",
+                    variable=consolidation_var).grid(
+                        row=row, column=2, sticky="w")
+    row += 1
 
     def current_settings() -> GuiSettings:
         try:
@@ -630,7 +651,11 @@ def main() -> None:  # pragma: no cover - requires a display
             central_executive=bool(executive_var.get()),
             bm25_ring_injection=bool(bm25_ring_var.get()),
             translator_mode=translator_var.get(),
-            live_plasticity=bool(plasticity_var.get()))
+            live_plasticity=bool(plasticity_var.get()),
+            media_render=bool(media_var.get()),
+            media_stream_to_disk=bool(media_stream_var.get()),
+            generation_mode=generation_var.get(),
+            live_consolidation=bool(consolidation_var.get()))
 
     def refresh_vram(*_args) -> None:
         vram_var.set(current_settings().vram_estimate_text())

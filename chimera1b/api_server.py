@@ -55,6 +55,12 @@ class Engine:
         self.plasticity = PlasticityController(enabled=live_plasticity)
         self.generation_mode = generation_mode
         self.grammar_mode = grammar_mode
+        from .config import ChimeraConfig
+        self._model_cfg = ChimeraConfig()
+        if self.grammar_mode is None and \
+                self._model_cfg.grammar_constrained_decoding:
+            self.grammar_mode = None  # opt-in per request; flag enables
+        self.media_enabled = self._model_cfg.media_diffusion
         from .consolidation import ConsolidationBridge, ConsolidationConfig
         self.consolidation = ConsolidationBridge(
             ConsolidationConfig(enabled=live_consolidation))

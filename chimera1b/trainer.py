@@ -575,7 +575,7 @@ class Trainer:
                 start_step=int(cfg.max_steps * 0.9))
             if cfg.auto_annealing and anneal.active(step):
                 lr = anneal.lr_at(step)
-            aux_scale = BranchDropoutSchedule().aux_scale(
+            aux_scale = BranchDropoutSchedule(warmup_fraction=getattr(self.model_cfg, 'branch_dropout_warmup', 0.25)).aux_scale(
                 step, cfg.max_steps)
             if cfg.fused:
                 # LR schedule advances once per optimizer step; hooks

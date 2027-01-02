@@ -115,6 +115,30 @@ class DiskFrameStreamer:
         self.count += 1
         return path
 
+    def write_mp4(self, frames, fps: int = 24) -> str:
+        """Encode frames to mp4 via ffmpeg pipe if available."""
+        import shutil, subprocess
+        frames = [np.asarray(f) for f in frames]
+        path = os.path.join(self.directory, "render.mp4")
+        if not shutil.which("ffmpeg") or not frames:
+            for f in frames:
+                self.write_frame(f)
+            return self.finish()["manifest"]
+        h, w = frames[0].shape[-2], frames[0].shape[-1]
+        proc = subprocess.Popen(
+            ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+             "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+             "-pix_fmt", "yuv420p", path],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL)
+        for f in frames:
+            arr = np.clip(f, 0, 1)
+            if arr.shape[0] == 3:
+                arr = np.moveaxis(arr, 0, -1)
+            proc.stdin.write((arr * 255).astype(np.uint8).tobytes())
+        proc.stdin.close(); proc.wait()
+        return path
+
     def finish(self) -> dict:
         manifest = os.path.join(self.directory, "manifest.txt")
         with open(manifest, "w") as fh:
