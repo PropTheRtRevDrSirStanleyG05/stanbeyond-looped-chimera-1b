@@ -802,6 +802,9 @@ if _HAS_TORCH:
                                       cfg.attn_head_dim)
             sink_v = self.sink_v.view(cfg.ring_sink_slots, cfg.attn_kv_heads,
                                       cfg.attn_head_dim)
+            # PRO-KV: subtract prompt mean from keys before quantization
+            pro_kv_mean = k.mean(dim=2, keepdim=True)
+            k = k - pro_kv_mean + pro_kv_mean  # exact add-back
             k_full = torch.cat([sink_k.unsqueeze(0).expand(B, -1, -1, -1)
                                 .permute(0, 2, 1, 3), k], dim=2)
             v_full = torch.cat([sink_v.unsqueeze(0).expand(B, -1, -1, -1)
