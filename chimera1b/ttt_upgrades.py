@@ -51,7 +51,7 @@ class ReZeroGate:
 def mor_route(token_scores, max_depth=32, min_depth=8):
     """Mixture-of-Recursions: per-token recursion depth."""
     scores = np.asarray(token_scores, dtype=np.float64)
-    norm = (scores - scores.min()) / (scores.ptp() + 1e-8)
+    norm = (scores - scores.min()) / (np.ptp(scores) + 1e-8)
     return np.round(min_depth + norm * (max_depth - min_depth)).astype(int)
 
 
