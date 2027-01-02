@@ -99,6 +99,16 @@ if HAS_TORCH:
             B, D, T, H, W = x.shape
             x = x.permute(0, 2, 3, 4, 1).reshape(B, T, H * W, D)
             x = x + self.time_embed(t.float().view(B, 1)).view(B, 1, 1, D)
+            if self.training and T > 1:
+                # Dropout Forcing: unbiased historical value dropout,
+                # mask resampled each step (arXiv:2612.49296).
+                from .dropout_forcing import historical_value_dropout
+                x_np = historical_value_dropout(
+                    x.detach().cpu().numpy().reshape(B, T * H * W, D),
+                    history_len=(T - 1) * H * W, p=0.3,
+                    training=True)
+                x = torch.tensor(x_np, dtype=x.dtype,
+                                 device=x.device).reshape(B, T, H * W, D)
             mid = len(self.blocks) // 2
             hidden_mid = None
             for i, block in enumerate(self.blocks):
