@@ -29,3 +29,8 @@ __all__ = [
     "discover_dataset", "CentralExecutive", "Translator",
     "PlasticityController", "__version__",
 ]
+
+try:
+    from .media_dit import MediaDiT, CausalVAE
+except Exception:  # pragma: no cover
+    MediaDiT = CausalVAE = None
