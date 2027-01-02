@@ -943,7 +943,7 @@ if _HAS_TORCH:
             # MTP heads: low-rank adapters predicting +2..+4 tokens
             # (shared tied embedding head), self-speculation at inference.
             self.rezero_gates = nn.Parameter(
-                torch.zeros(cfg.n_macro_blocks, 32))
+                torch.zeros(6, 32))
             self.mtp_adapters = nn.ModuleList(
                 nn.Sequential(_lin(cfg.d_model, cfg.mtp_rank),
                               _lin(cfg.mtp_rank, cfg.d_model))
