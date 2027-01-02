@@ -757,3 +757,17 @@ def run_self_play_round(generate_fn, verify_fn, rounds: int = 8) -> dict:
     traces feed RL/annealing phases)."""
     from .simulators import self_play_verifier_loop
     return self_play_verifier_loop(generate_fn, verify_fn, rounds=rounds)
+
+def stream_records(path, prefetch=1024):
+    """Streaming .jsonl.gz reader: never loads whole dataset into RAM.
+    Prefetch buffer bounds memory; num_workers equivalent via buffer."""
+    lower=str(path).lower()
+    opener=gzip.open if lower.endswith(".gz") else open
+    buf=[]
+    with opener(path,"rt",encoding="utf-8") as fh:
+        for line in fh:
+            line=line.strip()
+            if line: buf.append(json.loads(line))
+            if len(buf)>=prefetch:
+                yield from buf; buf=[]
+    yield from buf
