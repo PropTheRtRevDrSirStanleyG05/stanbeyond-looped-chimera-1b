@@ -76,6 +76,7 @@ class GuiSettings:
     live_consolidation: bool = False
     media_render: bool = False       # lazy media diffusion panel
     media_stream_to_disk: bool = True
+    joint_media_training: bool = True  # train main+media together <8GB
     identity_dir: str = ""  # Soul.md/Memory.md/Personality.md folder
 
     def validate(self) -> list[str]:
