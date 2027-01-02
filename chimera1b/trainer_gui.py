@@ -148,7 +148,18 @@ class GuiSettings:
             low_rank_rank=self.low_rank_rank,
             activation_checkpoint=self.activation_checkpoint,
             use_chunked_ce=self.use_chunked_ce,
-            use_liger=self.use_liger)
+            use_liger=self.use_liger,
+            auto_annealing=self.auto_annealing, auto_rl=self.auto_rl,
+            lossslice=self.lossslice)
+
+    def to_model_config(self):
+        from .config import ChimeraConfig
+        return ChimeraConfig(
+            internal_pseudo=self.internal_pseudo,
+            bm25_ring_injection=self.bm25_ring_injection,
+            blended_chimera=self.blended_chimera,
+            generation_mode=self.generation_mode,
+            live_consolidation=self.live_consolidation)
 
 
 def format_metrics(metrics: dict) -> str:
