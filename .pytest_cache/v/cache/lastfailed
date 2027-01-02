@@ -1,0 +1,4 @@
+{
+  "tests/test_chunkwise_kernels.py::TestNumpyEquivalence": true,
+  "tests/test_chunkwise_kernels.py::TestTorchEquivalence": true
+}

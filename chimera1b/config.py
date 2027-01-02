@@ -29,7 +29,7 @@ vocabulary:
 Stanley then ruled the model "can be slightly over 1B, just needs to be
 definitively under 2B", so the headroom was spent where it helps most --
 routed-expert capacity (moe_inter 2912 -> 3200) -- landing the *computed*
-totals at ~1.086B stored / ~534M active per text sweep: slightly over 1B,
+totals at ~1.086B stored / ~468M active per text sweep: slightly over 1B,
 definitively under 2B, and still trainable on an 8GB RTX 3070 with bf16
 weights/gradients + (paged) 8-bit AdamW + gradient checkpointing (VRAM
 arithmetic in docs/ARCHITECTURE.md).  ``parameter_accounting()``
@@ -94,7 +94,7 @@ class ChimeraConfig:
     n_mixer_branches: int = 9       # the nine Chimera components
 
     # Sparse MoE channel mixing (per block)
-    moe_inter: int = 3200           # SwiGLU intermediate size per expert
+    moe_inter: int = 3598           # SwiGLU intermediate size per expert
     n_routed_experts: int = 8
     n_shared_experts: int = 1
     moe_top_k: int = 2
@@ -148,6 +148,9 @@ class ChimeraConfig:
     # Hebbian). Runtime features; no stored parameters.
     central_executive: bool = True
     bm25_ring_injection: bool = True
+    blended_chimera: bool = True  # 9 branches -> 3 pathways + JEPA
+    lossslice: bool = True        # auto-gated by supervision density
+    lossslice_replay: int = 128   # bounded replay window B
     translator_mode: str = "off"   # off|passthrough|offline|web
     live_plasticity: bool = False  # opt-in toggle, base frozen
 
@@ -254,6 +257,24 @@ def parameter_accounting(cfg: ChimeraConfig) -> dict:
         "halting_gate": d + 1,
         "input_injection_gate": d,
     }
+    if cfg.blended_chimera:
+        # Unified pathways: (1) Delta-Recurrence shared QKV/decay/
+        # surprise projection + out + SuLoRA adapter (GatedDeltaNet+
+        # TTT-E2E+RMA+SuLoRA singular), (2) LIV->StateMatrix series,
+        # (3) ROSA+TITANS memory bus, JEPA separate. Gate over 4.
+        mixer = {
+            "unified_delta_recurrence":
+                d * (3 * cfg.delta_dim + cfg.ttt_heads + 1)
+                + (3 * cfg.delta_dim + cfg.ttt_heads + 1) + d * cfg.delta_dim
+                + 2 * d * cfg.sulora_rank,
+            "liv_state_series": mixer["liv"] + mixer["state_matrix"],
+            "rosa_titans_bus": mixer["rosa"] + mixer["titans"],
+            "jepa_predictor": mixer["jepa_predictor"],
+            "branch_gate": d * 4 + 4,
+            "adaln": mixer["adaln"], "norms": mixer["norms"],
+            "halting_gate": mixer["halting_gate"],
+            "input_injection_gate": mixer["input_injection_gate"],
+        }
     mixer_per_block = sum(mixer.values())
 
     # --- per-block MoE ---

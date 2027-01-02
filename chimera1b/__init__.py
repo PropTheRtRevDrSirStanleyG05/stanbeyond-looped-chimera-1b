@@ -1,6 +1,6 @@
 """STANBEYOND Looped Chimera 1B.
 
-Standalone ~1.09B-parameter / ~534M-active-per-sweep fully recurrent Chimera
+Standalone ~1.09B-parameter / ~468M-active-per-sweep fully recurrent Chimera
 MoE, adaptively looped, wrapped in the Pseudo-AI deterministic runtime
 (minus its former 100M reasoning core -- this model replaces it).
 

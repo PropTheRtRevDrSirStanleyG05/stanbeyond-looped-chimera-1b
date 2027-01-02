@@ -58,9 +58,9 @@ unique blocks at d_model 1536 and a byte-level vocabulary:
 | Audio projection + norm | 984,576 |
 | JEPA EMA targets (stored, non-trainable) | 9,437,184 |
 | Final norm | 1,536 |
-| **Stored total** | **1,086,258,161** |
+| **Stored total** | **1,086,184,409** |
 | **Trainable total** | **1,074,898,675** |
-| **Active per text sweep** | **534,179,825** |
+| **Active per text sweep** | **468,082,649** |
 
 Definitions: *stored* = everything in a checkpoint including JEPA EMA
 buffers and router biases; *trainable* = stored minus those buffers;
@@ -469,8 +469,8 @@ checkbox is unchecked to avoid double-counting.
   interval, probabilistic (latent rollout; uncertainty biases ACT
   halting), and grammar (logit bias) organs act on hidden state every
   sweep, mixed by a learned symbolic-priority gate. Physical in-graph
-  parts, not callable tools/plugins. New totals: **1,086,258,161
-  stored / 534,179,825 active per text sweep**.
+  parts, not callable tools/plugins. New totals: **1,086,184,409
+  stored / 468,082,649 active per text sweep**.
 - **CentralExecutive** (`chimera1b/central_executive.py`): mmap
   `.obrain` disk exact-recall store inside the model runtime (minus
   the former 100M reasoning core). Corpus: bundled dataset,
@@ -496,3 +496,28 @@ checkbox is unchecked to avoid double-counting.
 - Synthetic dataset traces now teach internal-organ activation,
   executive recall iteration, BM25 ring injection, plasticity, and
   translator shielding instead of tool-call framing.
+
+## Blending + LossSlice + automatic phases (2027-01-01)
+
+- **Blended Chimera** (`blended_chimera=True` default): 9 components
+  into 3 unified pathways + JEPA separate. UnifiedDeltaRecurrence
+  (GatedDeltaNet+TTT-E2E+RMA+SuLoRA singular: one shared
+  Q/K/V/decay/surprise projection, one fast-weight state, delta +
+  surprise-Hebbian write, SuLoRA adapter residual); LIV->StateMatrix
+  series; ROSA+TITANS bus (ROSA miss gates TITANS surprise/landmarks).
+  JEPA, deterministic solvers, MoE, attention stay separate.
+  Savings reinvested in expert width (moe_inter 3598): stored
+  1,086,184,409, active/text sweep 468,082,649 (down from 534M --
+  same stored size, less active compute). Kernel-launch/speedup
+  figures are design estimates, unmeasured.
+- **Chimera-LossSlice** (`lossslice.py`, auto density gate <0.50):
+  Pass-1 recurrence never sliced; row-wise MoE gather/scatter on
+  passes 2+ to supervised + B=128 replay positions. Test-time variant
+  slices plasticity to verified span + replay.
+- **Automatic Long-Context Annealing** (final 10% steps): LR cosine
+  1e-5->1e-6, streams 8,192->32,768 as 512-token TBPTT chunks,
+  state carried, gradients detached between chunks.
+- **Automatic Verification-Grounded RL**: GRPO/RLOO, G=2..4, no
+  critic/reference model (SuLoRA snapshot reference), deterministic
+  verifier rewards (+1 syntax, +1 exact calc, +0.5 grounded cite,
+  -0.2 ponder/ungrounded), std==0 groups skip backward.

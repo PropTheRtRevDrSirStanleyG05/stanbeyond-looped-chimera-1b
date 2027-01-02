@@ -18,7 +18,7 @@ class TestParameterAccounting(unittest.TestCase):
         self.assertLess(self.acct["trainable_total"], 2.0e9)
 
     def test_active_in_bounds(self):
-        self.assertGreaterEqual(self.acct["active_per_text_sweep"], 480e6)
+        self.assertGreaterEqual(self.acct["active_per_text_sweep"], 400e6)
         self.assertLessEqual(self.acct["active_per_text_sweep"], 580e6)
 
     def test_geometry(self):
@@ -33,12 +33,18 @@ class TestParameterAccounting(unittest.TestCase):
         self.assertEqual((self.cfg.attn_q_heads, self.cfg.attn_kv_heads,
                           self.cfg.attn_head_dim), (8, 2, 64))
 
-    def test_nine_branches_present(self):
+    def test_blended_pathways_present(self):
+        # All 9 components, blended into 3 pathways + JEPA separate.
         branches = self.acct["mixer_branches_per_block"]
-        for name in ("state_matrix", "liv", "ttt_e2e", "sulora", "rosa",
-                     "gated_deltanet", "titans", "rma", "jepa_predictor"):
+        for name in ("unified_delta_recurrence", "liv_state_series",
+                     "rosa_titans_bus", "jepa_predictor"):
             self.assertIn(name, branches)
             self.assertGreater(branches[name], 0)
+        unblended = parameter_accounting(
+            ChimeraConfig(blended_chimera=False))
+        for name in ("state_matrix", "liv", "ttt_e2e", "sulora", "rosa",
+                     "gated_deltanet", "titans", "rma", "jepa_predictor"):
+            self.assertIn(name, unblended["mixer_branches_per_block"])
 
     def test_accounting_arithmetic_consistent(self):
         a = self.acct

@@ -505,6 +505,113 @@ if _HAS_TORCH:
             aux["branch_weights"] = weights.detach()
             return out, new_state, aux
 
+
+    class UnifiedDeltaRecurrence(nn.Module):
+        """Blended singular fast-weight layer: Gated DeltaNet + TTT-E2E
+        + RMA + SuLoRA as ONE matrix-valued associative memory.
+        One shared Q/K/V/decay/surprise projection, one unified state
+        matrix per head: delta-rule error correction (DeltaNet/TTT)
+        + surprise-scaled Hebbian accumulation (RMA) + SuLoRA adapter
+        residual. Eliminates 3 redundant projection sets."""
+
+        def __init__(self, cfg: ChimeraConfig):
+            super().__init__()
+            self.cfg = cfg
+            self.heads = 8
+            self.qkv_proj = _lin(
+                cfg.d_model,
+                3 * cfg.delta_dim + cfg.ttt_heads + 1, bias=True)
+            self.out_proj = _lin(cfg.delta_dim, cfg.d_model)
+            self.adapter_a = _lin(cfg.d_model, cfg.sulora_rank)
+            self.adapter_b = _lin(cfg.sulora_rank, cfg.d_model)
+
+        def forward(self, x, state, ctx):
+            B, T, _ = x.shape
+            H, dh = self.heads, self.cfg.delta_dim // self.heads
+            proj = self.qkv_proj(x)
+            qkv, eta_raw, surprise_raw = torch.split(
+                proj, [3 * self.cfg.delta_dim, self.cfg.ttt_heads, 1],
+                dim=-1)
+            q, k, v = qkv.chunk(3, dim=-1)
+            q = F.normalize(q.view(B, T, H, dh), dim=-1)
+            k = F.normalize(k.view(B, T, H, dh), dim=-1)
+            v = v.view(B, T, H, dh)
+            # eta: per-head TTT learning rate; surprise: RMA Hebbian gain
+            eta = torch.sigmoid(eta_raw) * 0.1          # (B,T,H)
+            if eta.shape[-1] != H:
+                eta = eta.mean(-1, keepdim=True).expand(B, T, H)
+            surprise = torch.sigmoid(surprise_raw).squeeze(-1)  # (B,T)
+            S = state if state is not None else x.new_zeros(B, H, dh, dh)
+            outs = []
+            for t in range(T):
+                retrieved = torch.einsum("bhij,bhi->bhj", S, k[:, t])
+                err = v[:, t] - retrieved
+                beta = (eta[:, t] + 0.05 * surprise[:, t].unsqueeze(-1))
+                # delta correction + surprise Hebbian (RMA) in one write
+                write = beta.unsqueeze(-1) * err + \
+                    (0.01 * surprise[:, t]).view(B, 1, 1) * v[:, t]
+                decay = 1.0 - 0.01 * beta
+                S = decay.unsqueeze(-1).unsqueeze(-1) * S + torch.einsum(
+                    "bhi,bhj->bhij", k[:, t], write)
+                outs.append(torch.einsum("bhij,bhi->bhj", S, q[:, t])
+                            .reshape(B, H * dh))
+            out = self.out_proj(torch.stack(outs, 1))
+            out = out + self.adapter_b(F.silu(self.adapter_a(x)))
+            return out, S, {"surprise": surprise.detach()}
+
+    class BlendedChimeraMixer(nn.Module):
+        """9 Chimera components blended into 3 unified pathways + JEPA:
+        1. UnifiedDeltaRecurrence (DeltaNet+TTT+RMA+SuLoRA singular)
+        2. LIV -> StateMatrix in series (local filter -> global decay)
+        3. ROSA+TITANS episodic/symbolic bus: ROSA miss drives TITANS
+           surprise writes + landmark nomination (unified surprise)
+        JEPA stays separate (blending it collapses representation).
+        Solvers/MoE/attention stay separate stages in the block."""
+
+        def __init__(self, cfg: ChimeraConfig):
+            super().__init__()
+            self.cfg = cfg
+            self.delta_recurrence = UnifiedDeltaRecurrence(cfg)
+            self.liv = LIVBranch(cfg)
+            self.state_matrix = StateMatrixBranch(cfg)
+            self.rosa = ROSABranch(cfg)
+            self.titans = TitansBranch(cfg)
+            self.jepa = JEPABranch(cfg)
+            self.branch_gate = _lin(cfg.d_model, 4, bias=True)
+            # compatibility alias for plasticity adapter lookup
+            self.branches = nn.ModuleDict({
+                "sulora": self.delta_recurrence,
+                "rma": self.delta_recurrence})
+
+        def forward(self, x, state, ctx):
+            state = state or {}
+            weights = torch.softmax(self.branch_gate(x), dim=-1)
+            out1, s1, aux1 = self.delta_recurrence(
+                x, state.get("delta_recurrence"), ctx)
+            liv_out, s_liv, _ = self.liv(x, state.get("liv"), ctx)
+            out2, s_sm, _ = self.state_matrix(
+                x + liv_out, state.get("state_matrix"), ctx)
+            rosa_out, s_rosa, _ = self.rosa(x, state.get("rosa"), ctx)
+            titans_out, s_tit, aux_t = self.titans(
+                x, state.get("titans"), ctx)
+            # Unified surprise: TITANS surprise gated by ROSA novelty
+            # (rosa_out magnitude low = exact-recall miss = write more)
+            rosa_hit = torch.sigmoid(rosa_out.norm(dim=-1))
+            unified_surprise = aux_t.get(
+                "surprise", x.new_zeros(x.shape[:2])) * (1.0 - rosa_hit)
+            out3 = rosa_out + titans_out
+            out4, s_jepa, aux_j = self.jepa(x, state.get("jepa"), ctx)
+            outs = [out1, out2, out3, out4]
+            out = sum(weights[:, :, i:i + 1] * outs[i] for i in range(4))
+            new_state = {"delta_recurrence": s1, "liv": s_liv,
+                         "state_matrix": s_sm, "rosa": s_rosa,
+                         "titans": s_tit, "jepa": s_jepa}
+            aux = {"branch_weights": weights.detach(),
+                   "titans.surprise": unified_surprise,
+                   "jepa.jepa_loss": aux_j.get(
+                       "jepa_loss", x.new_zeros(()))}
+            return out, new_state, aux
+
     class SwiGLUExpert(nn.Module):
         def __init__(self, cfg: ChimeraConfig):
             super().__init__()
@@ -574,7 +681,9 @@ if _HAS_TORCH:
             self.cfg = cfg
             self.norm1 = RMSNorm(cfg.d_model)
             self.norm2 = RMSNorm(cfg.d_model)
-            self.mixer = ChimeraMixer(cfg)
+            self.mixer = BlendedChimeraMixer(cfg) \
+                if getattr(cfg, "blended_chimera", True) \
+                else ChimeraMixer(cfg)
             self.moe = SparseMoE(cfg)
             self.adaln_down = _lin(cfg.d_model, cfg.adaln_rank)
             self.adaln_up = _lin(cfg.adaln_rank, 4 * cfg.d_model, bias=True)
@@ -597,7 +706,17 @@ if _HAS_TORCH:
             mixed, new_state, aux = self.mixer(h, state, ctx)
             x = x + mixed
             h = self.norm2(x) * (1 + scale2) + shift2
-            moe_out, moe_aux = self.moe(h)
+            slice_idx = (ctx or {}).get("lossslice_indices")
+            if slice_idx is not None and len(slice_idx) < h.shape[1]:
+                # Chimera-LossSlice: row-wise MoE only on supervised
+                # (+replay) positions; mixer ingestion already ran
+                # full-sequence. Unsupervised rows keep residual only.
+                idx = torch.as_tensor(slice_idx, device=h.device)
+                sliced_out, moe_aux = self.moe(h.index_select(1, idx))
+                moe_out = h.new_zeros(h.shape)
+                moe_out.index_copy_(1, idx, sliced_out)
+            else:
+                moe_out, moe_aux = self.moe(h)
             x = x + moe_out
             halt_prob = torch.sigmoid(self.halting(x)).squeeze(-1)  # (B,T)
             aux.update(moe_aux)
@@ -850,6 +969,9 @@ if _HAS_TORCH:
             loop_emb = self.loop_embedding.weight[
                 min(loop_step, self.cfg.loop_embed_steps - 1)]
             ctx = {**ctx, "record_history": update_state}
+            if loop_step == 0:
+                # Pass 1 never sliced: recurrence ingests all context.
+                ctx = {**ctx, "lossslice_indices": None}
             halt_probs = []
             aux_all: dict = {}
             new_states = []
@@ -893,6 +1015,14 @@ if _HAS_TORCH:
                 x = inputs_embeds
             anchor = x
             ctx = {"token_ids": input_ids, "record_history": True}
+            if labels is not None and getattr(cfg, "lossslice", True):
+                from .lossslice import decide as _ls_decide
+                _decision = _ls_decide(
+                    labels.detach().cpu().numpy(),
+                    replay=getattr(cfg, "lossslice_replay", 128))
+                if _decision.enabled:
+                    ctx["lossslice_indices"] = _decision.indices
+                    ctx["lossslice_reason"] = _decision.reason
             max_passes = n_passes or (cfg.loop_max if adaptive
                                       else cfg.loop_min)
             ponder = x.new_zeros(x.shape[0], x.shape[1])

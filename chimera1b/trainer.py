@@ -118,6 +118,11 @@ class TrainConfig:
                                    # per-layer clip in fused mode
     bf16: bool = True
     # --- memory axes (see module docstring) ---
+    # --- automatic phases (auto_phases.py) ---
+    auto_annealing: bool = True   # final 10%: long-context TBPTT
+    auto_rl: bool = True          # verification GRPO/RLOO, no critic
+    rl_group_size: int = 4        # G=2..4
+    lossslice: bool = True        # auto density-gated
     optimizer: str = "galore"      # adamw8bit | galore | apollo | lomo
     fused_backward: bool = False   # LOMO fused-backward execution
     low_rank_rank: int = 128       # GaLore/APOLLO projection rank

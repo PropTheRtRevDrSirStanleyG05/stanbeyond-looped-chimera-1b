@@ -68,6 +68,10 @@ class GuiSettings:
     bm25_ring_injection: bool = True
     translator_mode: str = "off"  # off|passthrough|offline|web
     live_plasticity: bool = False
+    auto_annealing: bool = True
+    auto_rl: bool = True
+    blended_chimera: bool = True
+    lossslice: bool = True
     identity_dir: str = ""  # Soul.md/Memory.md/Personality.md folder
 
     def validate(self) -> list[str]:
