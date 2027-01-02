@@ -328,9 +328,10 @@ def parameter_accounting(cfg: ChimeraConfig) -> dict:
     else:
         internal_pseudo = 0
     mtp = cfg.mtp_heads * 2 * d * cfg.mtp_rank
+    rezero = cfg.n_blocks * 32
     stored_total = (
         embedding + loop_embedding + final_norm + attention + vision + audio
-        + jepa_ema_targets + cfg.n_blocks * per_block + internal_pseudo + mtp
+        + jepa_ema_targets + cfg.n_blocks * per_block + internal_pseudo + mtp + rezero
     )
     trainable_total = stored_total - jepa_ema_targets - router_biases
 
