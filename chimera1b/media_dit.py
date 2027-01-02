@@ -289,3 +289,14 @@ def self_critique_loop(render_preview, critique_fn, max_retries: int = 3,
             return {"accepted": True, "preview": preview,
                     "attempts": attempts}
     return {"accepted": False, "preview": preview, "attempts": attempts}
+
+
+def train_media_step(model, latent, cond, logger=None, step=0,
+                     stage=1, bucket="1:1"):
+    """One media training step with detailed logging."""
+    loss = model.rectified_flow_loss(latent, cond)
+    loss.backward()
+    if logger is not None:
+        logger.step(step, loss=float(loss.detach()), stage=stage,
+                    bucket=bucket, kind="media")
+    return loss

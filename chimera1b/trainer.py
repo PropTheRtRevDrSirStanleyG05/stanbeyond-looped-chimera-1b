@@ -562,6 +562,12 @@ class Trainer:
         started = time.time()
         n_chunks = len(chunk_ranges(cfg.seq_len, cfg.tbptt_chunk))
         estimate = cfg.vram_estimate(self.model_cfg)
+        from .training_logs import TrainingLogger
+        self.training_logger = TrainingLogger(
+            cfg.output_dir, kind="main")
+        self.training_logger.config(
+            {k: str(v) for k, v in vars(cfg).items()})
+        self.training_logger.hardware()
         self.on_log({"event": "vram_estimate", "optimizer": opt_name,
                      "estimated_resident_gb":
                          estimate["total_resident_gb"]})
@@ -664,12 +670,18 @@ class Trainer:
             if self.device == "cuda":
                 metrics["vram_gb"] = torch.cuda.max_memory_allocated() / 1e9
             history.append(metrics)
+            self.training_logger.step(step, **metrics)
             if step % cfg.log_every == 0 or step == 1:
                 self.on_log(metrics)
             if step % cfg.save_every == 0:
                 self.save_checkpoint(step)
         self.save_checkpoint(step)
+        log_summary = self.training_logger.finish(
+            steps=step,
+            final_loss=history[-1]["loss"] if history else None)
         return {"steps": step, "history": history,
+                "training_log": log_summary["log_path"],
+                "training_summary": log_summary,
                 "final": history[-1] if history else {}}
 
     def save_checkpoint(self, step: int) -> str:
