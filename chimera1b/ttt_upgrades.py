@@ -28,7 +28,7 @@ def lact_chunk_size(seq_len, base=2048):
 
 
 def inplace_ttt_update(fast_weight, keys, values, lr=0.01):
-    """In-place fast-weight update on top of existing TTT state."""
+    """In-Place TTT: MLP down-projection as fast weights, NTP-aligned objective, on top of existing TTT (nothing removed)."""
     w = np.asarray(fast_weight, dtype=np.float64).copy()
     k, v = np.asarray(keys, float), np.asarray(values, float)
     pred = k @ w
@@ -37,12 +37,15 @@ def inplace_ttt_update(fast_weight, keys, values, lr=0.01):
 
 
 class ReZeroGate:
-    """Learnable zero-init scalar gating recursive updates."""
-    def __init__(self):
-        self.alpha = 0.0
+    """Per-layer/per-pass zero-init gates; first pass ungated."""
+    def __init__(self, layers=6, max_passes=32):
+        self.alpha = np.zeros((layers, max_passes))
 
-    def apply(self, residual, update):
-        return np.asarray(residual) + self.alpha * np.asarray(update)
+    def apply(self, residual, update, layer=0, pass_idx=1):
+        if pass_idx == 0:
+            return np.asarray(residual) + np.asarray(update)
+        return np.asarray(residual) + \
+            self.alpha[layer, pass_idx] * np.asarray(update)
 
 
 def mor_route(token_scores, max_depth=32, min_depth=8):
