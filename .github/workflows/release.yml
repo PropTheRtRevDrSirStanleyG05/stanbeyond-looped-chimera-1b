@@ -358,7 +358,7 @@ jobs:
           models is claimed or proven** -- those figures from the design
           thread are targets/hypotheses to test once a model is trained.
 
-          - Stored parameters: **1,095,621,593** (~1.086B, slightly over
+          - Stored parameters: **1,096,801,241** (~1.086B, slightly over
             1B, definitively under 2B); active per text sweep:
             **477,519,833** (~468M). Six unique macro-blocks looped
             8 (easy) to 24-32 (hard) passes with ACT halting.
