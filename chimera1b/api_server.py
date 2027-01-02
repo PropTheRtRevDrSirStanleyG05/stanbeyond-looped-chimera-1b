@@ -171,7 +171,7 @@ class Engine:
     def _generate_torch(self, prompt: str, max_tokens: int,
                         suggested_loops: int, recall_hits=()) -> str:
         import torch
-        from .decoding import generate
+        from .decoding import generate, mezo_refine
         from .tokenizer import EOS
         device = next(self._model.parameters()).device
         ids = torch.tensor([self.tokenizer.encode(prompt, add_bos=True)],
