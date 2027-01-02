@@ -149,7 +149,7 @@ class ChimeraConfig:
     central_executive: bool = True
     bm25_ring_injection: bool = True
     generation_mode: str = "autoregressive"  # |block_diffusion|ar_diffusion_repair
-    live_consolidation: bool = False  # fast->slow bridge toggle
+    live_consolidation: bool = True  # fast->slow bridge toggle
     mtp_heads: int = 3               # multi-token prediction heads
     mtp_rank: int = 128
     mtp_loss_weight: float = 0.1
@@ -160,7 +160,7 @@ class ChimeraConfig:
     lossslice: bool = True        # auto-gated by supervision density
     lossslice_replay: int = 128   # bounded replay window B
     translator_mode: str = "off"   # off|passthrough|offline|web
-    live_plasticity: bool = False  # opt-in toggle, base frozen
+    live_plasticity: bool = True  # opt-in toggle, base frozen
 
     def __post_init__(self) -> None:
         assert self.ring_sink_slots + self.ring_sliding_slots \
