@@ -358,9 +358,9 @@ jobs:
           models is claimed or proven** -- those figures from the design
           thread are targets/hypotheses to test once a model is trained.
 
-          - Stored parameters: **1,086,258,161** (~1.086B, slightly over
+          - Stored parameters: **1,086,184,409** (~1.086B, slightly over
             1B, definitively under 2B); active per text sweep:
-            **534,179,825** (~534M). Six unique macro-blocks looped
+            **468,082,649** (~468M). Six unique macro-blocks looped
             8 (easy) to 24-32 (hard) passes with ACT halting.
           - All nine Chimera components, sparse MoE (1 shared + 8 routed,
             top-2), encoder-free multimodality, one NoPE sparse-attention
