@@ -111,9 +111,9 @@ except ImportError:  # pragma: no cover
 
 from .config import ChimeraConfig, parameter_accounting
 
-OPTIMIZER_STRATEGIES = ("adamw8bit", "galore", "apollo", "lomo")
+OPTIMIZER_STRATEGIES = ("adamw8bit","galore","apollo","lomo","galore2","apollo_mini","apollo_mini+lomo","galore2+lomo")
 UPDATE_RULES = ("adamw8bit", "galore", "apollo", "sgd")
-ACTIVATION_CHECKPOINT_MODES = ("none", "gpu", "cpu_offload")
+ACTIVATION_CHECKPOINT_MODES = ("none","gpu","cpu_offload","auto")
 
 # Names that never get low-rank projection (see module docstring).
 _LOW_RANK_EXCLUDE_SUBSTRINGS = (

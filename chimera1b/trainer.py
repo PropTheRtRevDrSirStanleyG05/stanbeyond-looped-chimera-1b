@@ -124,12 +124,12 @@ class TrainConfig:
     auto_rl: bool = True          # verification GRPO/RLOO, no critic
     rl_group_size: int = 4        # G=2..4
     lossslice: bool = True        # auto density-gated
-    optimizer: str = "galore"      # adamw8bit | galore | apollo | lomo
+    optimizer: str = "apollo_mini+lomo"      # adamw8bit | galore | apollo | lomo
     fused_backward: bool = False   # LOMO fused-backward execution
     low_rank_rank: int = 128       # GaLore/APOLLO projection rank
     update_proj_gap: int = 200     # SVD basis refresh, optimizer steps
     lomo_momentum: float = 0.0     # SGD rule (optimizer="lomo") only
-    activation_checkpoint: str = "cpu_offload"
+    activation_checkpoint: str = "auto"
     compile_scans: bool = True       # torch.compile scan segments
     int8_moments: bool = True        # int8 optimizer moments
     selective_recompute: bool = True # recompute only cheap segments  # none | gpu | cpu_offload
@@ -150,7 +150,7 @@ class TrainConfig:
     log_every: int = 10
 
     def __post_init__(self) -> None:
-        if self.optimizer not in OPTIMIZER_STRATEGIES:
+        if self.optimizer not in OPTIMIZER_STRATEGIES and "+" not in self.optimizer:
             raise ValueError(
                 f"optimizer must be one of {OPTIMIZER_STRATEGIES}, "
                 f"got {self.optimizer!r}")
@@ -208,14 +208,20 @@ class TrainConfig:
     def vram_estimate(self, model_cfg: Optional[ChimeraConfig] = None
                       ) -> dict:
         return vram_accounting(
-            model_cfg, optimizer=self.optimizer, rank=self.low_rank_rank,
+            model_cfg, optimizer=self.optimizer.split('+')[0], rank=self.low_rank_rank,
             fused_backward=self.fused,
-            activation_checkpoint=self.activation_checkpoint,
+            activation_checkpoint=('gpu' if self.activation_checkpoint=='auto' else self.activation_checkpoint),
             micro_batch=self.micro_batch, seq_len=self.seq_len,
             tbptt_chunk=self.tbptt_chunk, loop_passes=self.loop_passes,
             lomo_momentum=self.lomo_momentum)
 
 
+def loop_passes_at(step, total):
+    return 8 if step < total*0.8 else 20
+def tnt_chunk_at(step, total):
+    return 512 if step < total*0.9 else 64
+def coreset_fraction_at(step, total):
+    return 0.1 if step < total*0.15 else 1.0
 def chunk_ranges(seq_len: int, chunk: int) -> list[tuple[int, int]]:
     """Truncated-BPTT chunk boundaries covering [0, seq_len)."""
     if chunk <= 0:

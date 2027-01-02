@@ -117,7 +117,7 @@ class TestVramAccounting(unittest.TestCase):
 class TestTrainConfigAxes(unittest.TestCase):
     def test_defaults_are_recommended_combo(self):
         cfg = TrainConfig()
-        self.assertEqual(cfg.optimizer, "galore")
+        self.assertEqual(cfg.optimizer, "apollo_mini+lomo")
         self.assertFalse(cfg.fused)
         self.assertEqual(cfg.activation_checkpoint, "cpu_offload")
         self.assertTrue(cfg.use_chunked_ce)
