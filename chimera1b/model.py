@@ -1058,7 +1058,7 @@ if _HAS_TORCH:
                 x = inputs_embeds
             anchor = x
             from .oars_kv import oars_mask, quantize_kv
-            ctx = {"oars_kv": (oars_mask, quantize_kv), "kv_upgrades": __import__("chimera1b.kv_upgrades",fromlist=["x"]), "token_ids": input_ids, "record_history": True,
+            ctx = {"token_ids": input_ids, "record_history": True,
                    "bidirectional": mode == "block_bidirectional"}
             if labels is not None and getattr(cfg, "lossslice", True):
                 from .lossslice import decide as _ls_decide
