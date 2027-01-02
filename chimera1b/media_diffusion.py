@@ -123,3 +123,57 @@ class LazyMediaDiffusion:
 __all__ = ["MediaDiffusionConfig", "AxialSpaceTimeAttention",
            "rectified_flow_loss", "consistency_distill_step",
            "ProgressiveTraining", "LazyMediaDiffusion"]
+
+
+@dataclass
+class MediaTrainingPlan:
+    """Training memory optimization: CPU-offloaded optimizer moments
+    + activation checkpointing + int8 moments + GaLore low-rank
+    gradients + frozen spatial layers in stage 2 + micro-batch 1
+    with accumulation + tiled VAE decode.  Budget computed, not
+    measured."""
+    config: MediaDiffusionConfig = None
+    cpu_offload_optimizer: bool = True
+    cpu_offload_activations: bool = True
+    activation_checkpointing: bool = True
+    int8_moments: bool = True
+    galore_rank: int = 128
+    micro_batch: int = 1
+    grad_accum: int = 8
+    tiled_vae: bool = True
+    bf16_weights: bool = True
+
+    def __post_init__(self):
+        if self.config is None:
+            self.config = MediaDiffusionConfig()
+
+    def vram_budget_gb(self, frames: int = 16, stage: int = 1) -> dict:
+        params = self.config.params_millions * 1e6
+        weights = params * (2 if self.bf16_weights else 4) / 1e9
+        # GaLore: gradients projected to rank-r subspace on GPU;
+        # full moments live in CPU RAM when offloaded.
+        grads = (params * self.galore_rank / 1024 * 2 / 1e9
+                 if self.galore_rank else params * 2 / 1e9)
+        moments_gpu = 0.0 if self.cpu_offload_optimizer else \
+            params * (1 if self.int8_moments else 8) / 1e9
+        moments_cpu = params * (1 if self.int8_moments else 8) / 1e9 \
+            if self.cpu_offload_optimizer else 0.0
+        # DiT activations: 24 layers x tokens x dim1024 x bf16,
+        # checkpointing keeps only layer boundaries (~1/12).
+        tokens = frames * (self.config.resolution // 16) ** 2
+        activations = 24 * tokens * 1024 * 2 * 4 / 1e9
+        if self.activation_checkpointing:
+            activations /= 12
+        if self.cpu_offload_activations:
+            activations *= 0.25
+        vae = 0.15 if self.tiled_vae else 0.8
+        if stage == 2:
+            grads *= 0.4  # spatial frozen, temporal only
+        total = weights + grads + moments_gpu + activations + vae
+        return {"weights_gb": round(weights, 2),
+                "gradients_gb": round(grads, 2),
+                "moments_gpu_gb": round(moments_gpu, 2),
+                "moments_cpu_ram_gb": round(moments_cpu, 2),
+                "activations_gb": round(activations, 2),
+                "vae_gb": vae, "total_vram_gb": round(total, 2),
+                "fits_8gb": total < 8.0, "fits_3gb": total < 3.0}

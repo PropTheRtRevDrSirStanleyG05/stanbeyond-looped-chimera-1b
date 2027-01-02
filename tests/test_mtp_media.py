@@ -44,3 +44,11 @@ class TestMedia(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestMediaTraining(unittest.TestCase):
+    def test_budget(self):
+        from chimera1b.media_diffusion import MediaTrainingPlan
+        budget = MediaTrainingPlan().vram_budget_gb(16, 1)
+        self.assertTrue(budget["fits_8gb"])
+        self.assertEqual(budget["moments_gpu_gb"], 0.0)
+        self.assertGreater(budget["moments_cpu_ram_gb"], 0)
