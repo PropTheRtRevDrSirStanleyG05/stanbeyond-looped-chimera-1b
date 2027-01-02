@@ -1,6 +1,6 @@
 """STANBEYOND Looped Chimera 1B.
 
-Standalone ~1.09B-parameter / ~468M-active-per-sweep fully recurrent Chimera
+Standalone ~1.09B-parameter / ~478M-active-per-sweep fully recurrent Chimera
 MoE, adaptively looped, wrapped in the Pseudo-AI deterministic runtime
 (minus its former 100M reasoning core -- this model replaces it).
 
@@ -21,6 +21,9 @@ from .dataset_discovery import DatasetDiscovery, discover as discover_dataset
 from .central_executive import CentralExecutive
 from .translator import Translator
 from .plasticity import PlasticityController
+from .weight_editor import auto_optimize, auto_run_post_training
+from .kv_upgrades import refmem_refresh, ng_lora, pro_kv, calkv_compensate
+from .oars_kv import oars_mask, quantize_kv
 
 __version__ = "0.3.0"
 __all__ = [
