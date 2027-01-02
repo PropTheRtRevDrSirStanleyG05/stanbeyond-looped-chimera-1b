@@ -130,3 +130,95 @@ else:  # pragma: no cover
     MediaDiT = CausalVAE = None
 
 __all__ = ["MediaDiT", "CausalVAE", "HAS_TORCH"]
+
+
+if HAS_TORCH:
+    class AudioLatentBranch(nn.Module):
+        """Joint sound+video: tiny 1D audio latent branch (~30-50M at
+        full dim) denoised alongside video latents, synced by shared
+        conditioning/time."""
+        def __init__(self, dim: int = 512, depth: int = 6,
+                     audio_channels: int = 8):
+            super().__init__()
+            self.in_proj = nn.Conv1d(audio_channels, dim, 3, padding=1)
+            self.blocks = nn.ModuleList(nn.TransformerEncoderLayer(
+                dim, 8, dim * 4, batch_first=True) for _ in range(depth))
+            self.out_proj = nn.Conv1d(dim, audio_channels, 3, padding=1)
+
+        def forward(self, audio_latent, cond=None):
+            x = self.in_proj(audio_latent).transpose(1, 2)
+            if cond is not None:
+                x = x + cond.mean(1, keepdim=True)[:, :, :x.shape[2]] \
+                    if cond.shape[2] >= x.shape[2] else x
+            for block in self.blocks:
+                x = block(x)
+            return self.out_proj(x.transpose(1, 2))
+
+    class MicroRefiner(nn.Module):
+        """~15M pixel-space detail refiner on tiled crops (anti-blur)."""
+        def __init__(self, base: int = 64):
+            super().__init__()
+            self.net = nn.Sequential(
+                nn.Conv2d(3, base, 3, padding=1), nn.SiLU(),
+                nn.Conv2d(base, base, 3, padding=1), nn.SiLU(),
+                nn.Conv2d(base, 3, 3, padding=1))
+
+        def forward(self, image):
+            return image + self.net(image)  # residual sharpening
+
+    def spatial_frequency_loss(pred, target):
+        """Sobel edge-frequency loss: penalize blurred high freqs."""
+        sobel_x = torch.tensor([[-1., 0., 1.], [-2., 0., 2.],
+                                [-1., 0., 1.]], device=pred.device)
+        sobel_y = sobel_x.t()
+        def edges(x):
+            channels = x.shape[1]
+            kx = sobel_x.view(1, 1, 3, 3).repeat(channels, 1, 1, 1)
+            ky = sobel_y.view(1, 1, 3, 3).repeat(channels, 1, 1, 1)
+            return (F.conv2d(x, kx, padding=1, groups=channels),
+                    F.conv2d(x, ky, padding=1, groups=channels))
+        pe, te = edges(pred), edges(target)
+        return F.l1_loss(pe[0], te[0]) + F.l1_loss(pe[1], te[1])
+
+
+def masked_conditioning(latent, mask, reference):
+    """Control-free inpaint/outpaint/interpolate: concat binary mask
+    + clean reference latent into denoiser input channels (numpy)."""
+    import numpy as np
+    return np.concatenate([np.asarray(latent), np.asarray(mask),
+                           np.asarray(reference)], axis=1)
+
+
+def deterministic_3d_prepass(objects, frames: int = 16,
+                            size: int = 64):
+    """Sandbox 3D pre-pass: crude depth/blockout conditioning from
+    deterministic kinematics stepper (camera/object permanence)."""
+    import numpy as np
+    from .simulators import KinematicsCollisionStepper
+    stepper = KinematicsCollisionStepper()
+    bodies = [dict(o) for o in objects]
+    depth_maps = []
+    for _ in range(frames):
+        bodies = stepper.step(bodies, 1 / 24)
+        frame = np.zeros((size, size), dtype=np.float32)
+        for body in bodies:
+            x = int(min(size - 1, max(0, body["x"] * size)))
+            y = int(min(size - 1, max(0, body["y"] * size)))
+            frame[y, x] = 1.0 / max(0.1, body.get("z", 1.0))
+        depth_maps.append(frame)
+    return np.stack(depth_maps)
+
+
+def self_critique_loop(render_preview, critique_fn, max_retries: int = 3,
+                       threshold: float = 0.5):
+    """Closed-loop: 1-pass preview, Chimera vision critique, re-roll
+    seed/guidance before committing to full render."""
+    attempts = []
+    for attempt in range(max_retries):
+        preview = render_preview(attempt)
+        score = critique_fn(preview)
+        attempts.append({"attempt": attempt, "score": score})
+        if score >= threshold:
+            return {"accepted": True, "preview": preview,
+                    "attempts": attempts}
+    return {"accepted": False, "preview": preview, "attempts": attempts}

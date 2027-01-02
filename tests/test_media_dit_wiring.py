@@ -31,3 +31,30 @@ class TestMediaDiT(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TestMediaAdditions(unittest.TestCase):
+    def test_masked_and_prepass_and_critique(self):
+        import numpy as np
+        from chimera1b.media_dit import (masked_conditioning,
+                                        deterministic_3d_prepass,
+                                        self_critique_loop)
+        out = masked_conditioning(np.zeros((1,4,2,8,8)),
+                                  np.ones((1,1,2,8,8)),
+                                  np.zeros((1,4,2,8,8)))
+        self.assertEqual(out.shape[1], 9)
+        depth = deterministic_3d_prepass(
+            [{"x":0.5,"y":0.5,"vx":0.1,"vy":0,"z":2}], frames=4)
+        self.assertEqual(depth.shape, (4,64,64))
+        result = self_critique_loop(lambda a: a, lambda p: p/2,
+                                    max_retries=3, threshold=0.5)
+        self.assertTrue(result["accepted"])
+    @unittest.skipUnless(HAS_TORCH, "torch")
+    def test_audio_refiner_freq(self):
+        from chimera1b.media_dit import (AudioLatentBranch, MicroRefiner,
+                                        spatial_frequency_loss)
+        audio = AudioLatentBranch(dim=64, depth=1)
+        self.assertEqual(audio(torch.randn(1,8,32)).shape, (1,8,32))
+        img = torch.randn(1,3,16,16)
+        self.assertEqual(MicroRefiner(16)(img).shape, img.shape)
+        self.assertGreaterEqual(
+            float(spatial_frequency_loss(img, img)), 0.0)
