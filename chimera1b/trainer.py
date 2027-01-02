@@ -580,6 +580,12 @@ class Trainer:
         self.training_logger.config(
             {k: str(v) for k, v in vars(cfg).items()})
         self.training_logger.hardware()
+        from .joint_training import JointBudget
+        from .dataset_distillation import consistency_report
+        self.joint_budget = JointBudget()
+        self.on_log({"event": "joint_budget",
+                     "total_gb": self.joint_budget.total_gb,
+                     "fits_8gb": self.joint_budget.fits})
         self.on_log({"event": "vram_estimate", "optimizer": opt_name,
                      "estimated_resident_gb":
                          estimate["total_resident_gb"]})
