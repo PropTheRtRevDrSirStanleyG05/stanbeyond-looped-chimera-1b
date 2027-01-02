@@ -58,9 +58,9 @@ unique blocks at d_model 1536 and a byte-level vocabulary:
 | Audio projection + norm | 984,576 |
 | JEPA EMA targets (stored, non-trainable) | 9,437,184 |
 | Final norm | 1,536 |
-| **Stored total** | **1,096,801,241** |
-| **Trainable total** | **1,087,364,009** |
-| **Active per text sweep** | **477,519,833** |
+| **Stored total** | **1,096,801,433** |
+| **Trainable total** | **1,087,364,201** |
+| **Active per text sweep** | **477,520,025** |
 
 Definitions: *stored* = everything in a checkpoint including JEPA EMA
 buffers and router biases; *trainable* = stored minus those buffers;
@@ -469,8 +469,8 @@ checkbox is unchecked to avoid double-counting.
   interval, probabilistic (latent rollout; uncertainty biases ACT
   halting), and grammar (logit bias) organs act on hidden state every
   sweep, mixed by a learned symbolic-priority gate. Physical in-graph
-  parts, not callable tools/plugins. New totals: **1,096,801,241
-  stored / 477,519,833 active per text sweep**.
+  parts, not callable tools/plugins. New totals: **1,096,801,433
+  stored / 477,520,025 active per text sweep**.
 - **CentralExecutive** (`chimera1b/central_executive.py`): mmap
   `.obrain` disk exact-recall store inside the model runtime (minus
   the former 100M reasoning core). Corpus: bundled dataset,
@@ -507,7 +507,7 @@ checkbox is unchecked to avoid double-counting.
   series; ROSA+TITANS bus (ROSA miss gates TITANS surprise/landmarks).
   JEPA, deterministic solvers, MoE, attention stay separate.
   Savings reinvested in expert width (moe_inter 3598): stored
-  1,096,801,241, active/text sweep 477,519,833 (down from 534M --
+  1,096,801,433, active/text sweep 477,520,025 (down from 534M --
   same stored size, less active compute). Kernel-launch/speedup
   figures are design estimates, unmeasured.
 - **Chimera-LossSlice** (`lossslice.py`, auto density gate <0.50):
@@ -542,7 +542,7 @@ checkbox is unchecked to avoid double-counting.
   head): action-conditioned s_t+1 latent rollouts trained into
   weights, <sim> verified traces, <tree_sim> MCTS over calc/solve
   branches. Latent sim never trusted for exact values.
-  Stored 1,096,801,241 / active 477,519,833.
+  Stored 1,096,801,433 / active 477,520,025.
 
 
 ## Current architecture (v0.3.0, 2027-01-01)
@@ -556,8 +556,8 @@ shared weights, live fast->slow consolidation, latent world-model
 rollouts + JEPA state-transition head + tree_sim MCTS, 13 internal
 deterministic simulators/sandboxes, optimized layer organization
 (docs/LAYER_ORGANIZATION.md), dataset synthetic coverage for every
-component (COMPONENT_COVERAGE). Stored 1,096,801,241 / trainable
-1,087,364,009 / active 477,519,833. No trained weights; all
+component (COMPONENT_COVERAGE). Stored 1,096,801,433 / trainable
+1,087,364,201 / active 477,520,025. No trained weights; all
 capability/speedup figures are design estimates.
 
 ## Post-v0.3.0 (main, unreleased)

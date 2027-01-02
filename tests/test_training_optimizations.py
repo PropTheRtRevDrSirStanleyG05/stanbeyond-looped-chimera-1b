@@ -35,7 +35,7 @@ class TestVramAccounting(unittest.TestCase):
             sum(math.prod(s) for _n, s, _t in shapes),
             accounting["stored_total"])
         self.assertEqual(accounting["stored_total"], 1_096_801_433)
-        self.assertEqual(accounting["active_per_text_sweep"], 477_519_833)
+        self.assertEqual(accounting["active_per_text_sweep"], 477_520_025)
 
     def test_components_sum_to_total(self):
         for optimizer in ("adamw8bit", "galore", "apollo", "lomo"):
@@ -53,7 +53,7 @@ class TestVramAccounting(unittest.TestCase):
     def test_exact_weight_and_grad_bytes(self):
         row = vram_accounting(optimizer="galore", rank=128)
         self.assertEqual(row["weights_bytes"], 1_096_801_433 * 2)
-        self.assertEqual(row["gradients_bytes"], 1_087_364_009 * 2)
+        self.assertEqual(row["gradients_bytes"], 1_087_364_201 * 2)
         fused = vram_accounting(optimizer="galore", rank=128,
                                 fused_backward=True)
         # Largest single parameter: vision projection 1536 x 6912.
@@ -78,7 +78,7 @@ class TestVramAccounting(unittest.TestCase):
         self.assertEqual(row["projection_matrix_bytes"], expected_proj)
         # Low-rank state is far below full fp32 Adam (8 bytes/param).
         self.assertLess(expected_state + expected_proj,
-                        1_087_364_009 * 8 // 4)
+                        1_087_364_201 * 8 // 4)
 
     def test_recommended_and_combo_totals_well_below_8gb(self):
         default = TrainConfig().vram_estimate()

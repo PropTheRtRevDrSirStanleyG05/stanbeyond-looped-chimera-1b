@@ -177,7 +177,7 @@ class TestNumpyEquivalence(unittest.TestCase):
         acct = parameter_accounting(cfg)
         # Chunkwise is compute, not parameters.
         self.assertEqual(acct["stored_total"], 1_096_801_433)
-        self.assertEqual(acct["active_per_text_sweep"], 477_519_833)
+        self.assertEqual(acct["active_per_text_sweep"], 477_520_025)
         with self.assertRaises(AssertionError):
             replace(cfg, chunk_size=0)
 
