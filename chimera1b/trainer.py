@@ -210,7 +210,7 @@ class TrainConfig:
         return vram_accounting(
             model_cfg, optimizer=self.optimizer.split('+')[0], rank=self.low_rank_rank,
             fused_backward=self.fused,
-            activation_checkpoint=('gpu' if self.activation_checkpoint=='auto' else self.activation_checkpoint),
+            activation_checkpoint=('cpu_offload' if self.activation_checkpoint=='auto' else self.activation_checkpoint),
             micro_batch=self.micro_batch, seq_len=self.seq_len,
             tbptt_chunk=self.tbptt_chunk, loop_passes=self.loop_passes,
             lomo_momentum=self.lomo_momentum)
