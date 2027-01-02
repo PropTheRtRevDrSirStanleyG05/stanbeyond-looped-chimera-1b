@@ -138,3 +138,5 @@ def auto_run_post_training(model, base_weights, eval_prompts,
     pos=collect_activations(model,pos_prompts) if pos_prompts else None
     neg=collect_activations(model,neg_prompts) if neg_prompts else None
     return auto_optimize(base_weights,[weights],eval_fn,pos,neg)
+
+from .kv_upgrades import ng_lora
