@@ -131,7 +131,8 @@ def generate(model, input_ids, *, max_new_tokens: int = 256,
              temperature: float = 0.8, top_k: int = 40,
              eos_id: Optional[int] = None, latent_steps: int = 0,
              seed: Optional[int] = None,
-             injected_embeds=None) -> list[int]:
+             injected_embeds=None,
+             grammar_mode: str | None = None) -> list[int]:
     """Autoregressive generation (batch size 1).  With ``latent_steps``>0,
     that many latent scratchpad tokens are run first: their hidden states
     condition the answer without emitting surface text.
@@ -164,8 +165,21 @@ def generate(model, input_ids, *, max_new_tokens: int = 256,
         for _ in range(max_new_tokens):
             out = model(ids, n_passes=n_passes, adaptive=adaptive,
                         injected_embeds=injected_embeds)
-            next_id = _sample(out["logits"][0, -1], temperature, top_k,
-                              generator)
+            logits = out["logits"][0, -1]
+            if grammar_mode:
+                # Grammar-constrained byte decoding: FSM mask.
+                from .mtp_grammar import GrammarFSM
+                from .tokenizer import ByteHexTokenizer
+                fsm = GrammarFSM(grammar_mode)
+                fsm.feed(ByteHexTokenizer().decode(generated))
+                allowed = fsm.allowed_next()
+                mask = torch.full_like(logits, float("-inf"))
+                idx = [i for i in allowed if i < logits.shape[0]]
+                mask[idx] = 0.0
+                # specials (>=512) always allowed for tool tags
+                mask[512:] = 0.0
+                logits = logits + mask
+            next_id = _sample(logits, temperature, top_k, generator)
             generated.append(next_id)
             ids = torch.cat([ids, torch.tensor([[next_id]],
                                                device=ids.device)], dim=1)

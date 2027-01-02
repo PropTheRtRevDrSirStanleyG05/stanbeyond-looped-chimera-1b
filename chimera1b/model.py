@@ -1147,9 +1147,25 @@ if _HAS_TORCH:
                         logits[:, :-1].reshape(-1, cfg.vocab_size),
                         labels[:, 1:].reshape(-1), ignore_index=-100)
                 result["lm_loss"] = lm_loss
+                # MTP loss: head h predicts token +h+2 via shared head.
+                mtp_losses = []
+                for h, adapter in enumerate(self.mtp_adapters):
+                    shift = h + 2
+                    if labels.shape[1] > shift:
+                        mtp_hidden = hidden[:, :-shift] + adapter(
+                            hidden[:, :-shift])
+                        mtp_logits = F.linear(
+                            mtp_hidden, self.embedding.weight)
+                        mtp_losses.append((0.5 ** h) * F.cross_entropy(
+                            mtp_logits.reshape(-1, cfg.vocab_size),
+                            labels[:, shift:].reshape(-1),
+                            ignore_index=-100))
+                result["mtp_loss"] = torch.stack(mtp_losses).mean() \
+                    if mtp_losses else x.new_zeros(())
                 result["loss"] = lm_loss \
                     + cfg.jepa_loss_weight * result["jepa_loss"] \
-                    + cfg.ponder_cost * result["ponder_cost"]
+                    + cfg.ponder_cost * result["ponder_cost"] \
+                    + cfg.mtp_loss_weight * result["mtp_loss"]
             if return_aux:
                 result["aux"] = aux_all
             return result

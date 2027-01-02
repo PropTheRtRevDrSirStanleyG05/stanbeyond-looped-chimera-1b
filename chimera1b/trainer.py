@@ -567,7 +567,7 @@ class Trainer:
                 for group in optimizer.param_groups:
                     group["lr"] = lr
                 optimizer.zero_grad(set_to_none=True)
-            accum_loss = accum_lm = accum_jepa = accum_ponder = 0.0
+            accum_loss = accum_lm = accum_jepa = accum_ponder = accum_mtp = 0.0
             for _ in range(cfg.grad_accum):
                 ids, labels = self._batch(sequences, seq_index)
                 seq_index += cfg.micro_batch
@@ -598,6 +598,7 @@ class Trainer:
                     accum_loss += float(out["loss"].detach())
                     accum_lm += float(out["lm_loss"].detach())
                     accum_jepa += float(out["jepa_loss"].detach())
+                    accum_mtp += float(out.get("mtp_loss", 0))
                     accum_ponder += float(out["ponder_cost"].detach())
                 # auxiliary-loss-free router bias update from last chunk
                 with torch.no_grad():
@@ -627,6 +628,7 @@ class Trainer:
                 "step": step, "loss": accum_loss / denom,
                 "lm_loss": accum_lm / denom,
                 "jepa_loss": accum_jepa / denom,
+                "mtp_loss": accum_mtp / denom,
                 "ponder": accum_ponder / denom,
                 "lr": lr, "grad_norm": float(grad_norm),
                 "optimizer": opt_name, "device": self.device,

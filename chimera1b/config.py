@@ -152,6 +152,7 @@ class ChimeraConfig:
     live_consolidation: bool = False  # fast->slow bridge toggle
     mtp_heads: int = 3               # multi-token prediction heads
     mtp_rank: int = 128
+    mtp_loss_weight: float = 0.1
     branch_dropout_warmup: float = 0.25  # aux anneal-in fraction
     grammar_constrained_decoding: bool = True
     media_diffusion: bool = True     # lazy callable, separate weights
