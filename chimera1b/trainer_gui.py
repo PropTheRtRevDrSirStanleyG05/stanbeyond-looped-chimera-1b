@@ -74,6 +74,8 @@ class GuiSettings:
     lossslice: bool = True
     generation_mode: str = "autoregressive"
     live_consolidation: bool = False
+    media_render: bool = False       # lazy media diffusion panel
+    media_stream_to_disk: bool = True
     identity_dir: str = ""  # Soul.md/Memory.md/Personality.md folder
 
     def validate(self) -> list[str]:
