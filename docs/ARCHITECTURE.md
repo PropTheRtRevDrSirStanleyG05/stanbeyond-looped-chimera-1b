@@ -569,3 +569,7 @@ self-critique, deterministic 3D pre-pass, ToMe/cache/REPA/RoPE
 camera/aspect bucketing/disk streaming integrated into the DiT
 loop, GUI render panel, auto-config/annealing wired in trainer.
 All untrained; gains unmeasured.
+
+Joint training: multimodal rows condition MediaDiT on Chimera
+hidden state, media loss backprops into Chimera (~5.52GB est.).
+Training logs: JSONL + summary per run, analyze_log() diagnosis.

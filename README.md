@@ -288,3 +288,17 @@ deterministic simulators/sandboxes, optimized layer organization
 component (COMPONENT_COVERAGE). Stored 1,096,801,241 / trainable
 1,087,364,009 / active 477,519,833. No trained weights; all
 capability/speedup figures are design estimates.
+
+## Post-v0.3.0 additions (main, unreleased, 2027-01-02)
+MTP heads + trainer-loop loss, branch-dropout curriculum,
+grammar-constrained decoding, lazy MediaDiT/CausalVAE/audio/
+micro-refiner, AV co-generation, masked inpainting, spatial-
+frequency loss, self-critique, 3D pre-pass, ToMe/DeepCache/
+REPA/RoPE camera/aspect bucketing/mp4 disk streaming (ffmpeg via
+imageio-ffmpeg), Dropout Forcing (arXiv:2612.49296), R-DiT
+recursion (arXiv:2612.48479), dataset-distillation coreset
+(arXiv:2612.43762, warmup stage only), joint main+media training
+(~5.52GB computed estimate), detailed exportable training logs
+with analyzer, speculative/contrastive decode strategies.
+Stored 1,096,801,241 / trainable 1,087,364,009 / active
+477,519,833. No trained weights; gains unmeasured.
