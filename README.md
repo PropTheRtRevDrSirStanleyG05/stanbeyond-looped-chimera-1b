@@ -302,3 +302,12 @@ recursion (arXiv:2612.48479), dataset-distillation coreset
 with analyzer, speculative/contrastive decode strategies.
 Stored 1,096,801,433 / trainable 1,087,364,201 / active
 477,520,025. No trained weights; gains unmeasured.
+
+## Latest main (2027-01-02)
+Stored 1,096,801,433 / trainable 1,087,364,201 / active 477,520,025.
+TNT, LaCT, In-Place TTT (on top of all existing TTT), ReZero gates,
+MoR routing, GaLore2, APOLLO-Mini, stackable optimizers
+(galore2+apollo_mini+lomo), automatic post-training weight editor
+(task arithmetic, TIES merging, abliteration, steering, pruning,
+quantization, LoRA extraction, direction discovery, eval, search).
+No trained weights. Benefits unmeasured.

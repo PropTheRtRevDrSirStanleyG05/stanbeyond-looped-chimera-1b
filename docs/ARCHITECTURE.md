@@ -573,3 +573,6 @@ All untrained; gains unmeasured.
 Joint training: multimodal rows condition MediaDiT on Chimera
 hidden state, media loss backprops into Chimera (~5.52GB est.).
 Training logs: JSONL + summary per run, analyze_log() diagnosis.
+
+## Latest main (2027-01-02)
+As README latest section. Weight editor auto-runs post-training.
