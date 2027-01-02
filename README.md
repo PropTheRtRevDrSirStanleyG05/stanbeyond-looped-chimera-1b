@@ -139,7 +139,7 @@ recurrent tensors have no stock implementation, and stock runtimes cannot
 pause for Pseudo-AI tools. GGUF here is a storage + unroll format; the full
 runtime is this repo's engine.
 
-## Unified base dataset (v0.3.0)
+## Unified base dataset
 
 Releases bundle a unified base training dataset so the app can train out
 of the box: a `dataset/` folder with `manifest.json` (name, version,
@@ -257,57 +257,21 @@ included — exclude them with the GUI checkbox /
 Attribution for every source is in `dataset/DATASET_CARD.md`.
 
 
-## v0.3.0 design round
 
-Internal Pseudo-AI organs in-graph (not tools), CentralExecutive disk
-exact recall (bundled + user datasets + verified completions + user
-facts), editable `identity/Soul.md`/`Memory.md`/`Personality.md`, BM25
-retrieval injection into the resident KV ring, code-safe translator
-(English + programming languages training), and opt-in live plasticity
-(Forward-Forward SuLoRA + three-factor Hebbian, base frozen). See
-docs/ARCHITECTURE.md. Stored 1,096,801,433 / active 477,520,025.
+## Full architecture
 
-Blended Chimera (3 unified pathways + JEPA), Chimera-LossSlice
-(auto density-gated), automatic long-context annealing (final 10%)
-and verification-grounded GRPO/RLOO RL (no critic) are implemented
-in the architecture; see docs/ARCHITECTURE.md. Stored
-1,096,801,433 / active 477,520,025 per text sweep.
-
-
-## Current architecture (v0.3.0, 2027-01-01)
-
-Blended Chimera pathways (all 9 components), internal Pseudo-AI
-organs, CentralExecutive exact recall + BM25 ring injection,
-code-safe translator, FF/Hebbian live plasticity, LossSlice,
-long-context annealing + verification GRPO/RLOO, Auto-Detect-Optimal
-training config, Block Diffusion + AR diffusion repair + dual-mode
-shared weights, live fast->slow consolidation, latent world-model
-rollouts + JEPA state-transition head + tree_sim MCTS, 13 internal
-deterministic simulators/sandboxes, optimized layer organization
-(docs/LAYER_ORGANIZATION.md), dataset synthetic coverage for every
-component (COMPONENT_COVERAGE). Stored 1,096,801,433 / trainable
-1,087,364,201 / active 477,520,025. No trained weights; all
-capability/speedup figures are design estimates.
-
-## Post-v0.3.0 additions (main, unreleased, 2027-01-02)
-MTP heads + trainer-loop loss, branch-dropout curriculum,
-grammar-constrained decoding, lazy MediaDiT/CausalVAE/audio/
-micro-refiner, AV co-generation, masked inpainting, spatial-
-frequency loss, self-critique, 3D pre-pass, ToMe/DeepCache/
-REPA/RoPE camera/aspect bucketing/mp4 disk streaming (ffmpeg via
-imageio-ffmpeg), Dropout Forcing (arXiv:2612.49296), R-DiT
-recursion (arXiv:2612.48479), dataset-distillation coreset
-(arXiv:2612.43762, warmup stage only), joint main+media training
-(~5.52GB computed estimate), detailed exportable training logs
-with analyzer, speculative/contrastive decode strategies.
-Stored 1,096,801,433 / trainable 1,087,364,201 / active
-477,520,025. No trained weights; gains unmeasured.
-
-## Latest main (2027-01-02)
-Stored 1,096,801,433 / trainable 1,087,364,201 / active 477,520,025.
-TNT, LaCT, In-Place TTT (on top of all existing TTT), ReZero gates,
-MoR routing, GaLore2, APOLLO-Mini, stackable optimizers
-(galore2+apollo_mini+lomo), automatic post-training weight editor
-(task arithmetic, TIES merging, abliteration, steering, pruning,
-quantization, LoRA extraction, direction discovery, eval, search).
-No trained weights. Benefits unmeasured.
+Pseudo-AI organs are physical internal parts of the model (arithmetic,
+interval, probabilistic, grammar, symbolic priority), CentralExecutive
+in-model exact recall over bundled/user datasets, completions and facts,
+Soul.md/Memory.md/Personality.md, code-safe translator, Three-Factor
+Hebbian + Forward-Forward plasticity, BM25 ring injection, LossSlice,
+annealing + GRPO/RLOO, Block Diffusion dual-mode, live consolidation,
+latent world model + 13 simulators, MTP heads, grammar-constrained
+decoding, lazy MediaDiT+VAE diffusion reusing Chimera state (ToMe,
+DeepCache, REPA, RoPE camera, Dropout Forcing, R-DiT, joint main+media
+training), TNT/LaCT/In-Place TTT/ReZero/MoR, stackable optimizers
+(apollo_mini+lomo default), OARS-KV/RefMem/PRO-KV/CalKV/NG-LoRA,
+automatic post-training weight optimization, detailed training logs.
+Training: 8 passes first 80%, 16-24 annealing, TNT 512->64, coreset
+warmup, streaming dataloader, cpu_offload only when needed.
+No trained weights. All gains unmeasured.
