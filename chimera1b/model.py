@@ -942,6 +942,8 @@ if _HAS_TORCH:
             self.final_norm = RMSNorm(cfg.d_model)
             # MTP heads: low-rank adapters predicting +2..+4 tokens
             # (shared tied embedding head), self-speculation at inference.
+            self.rezero_gates = nn.Parameter(
+                torch.zeros(cfg.n_macro_blocks, 32))
             self.mtp_adapters = nn.ModuleList(
                 nn.Sequential(_lin(cfg.d_model, cfg.mtp_rank),
                               _lin(cfg.mtp_rank, cfg.d_model))
@@ -1077,10 +1079,22 @@ if _HAS_TORCH:
                 accumulated = torch.zeros_like(x)
                 cumulative = x.new_zeros(x.shape[0], x.shape[1])
                 current = x
+                # MoR: per-token recursion depths from token norms.
+                from .ttt_upgrades import mor_route
+                _scores = x.detach().norm(dim=-1).mean(0).cpu().numpy()
+                _depths = mor_route(_scores, max_depth=max_passes,
+                                    min_depth=min(8, max_passes))
+                ctx["mor_depths"] = _depths
                 for step in range(max_passes):
+                    prev = current
                     current, states, halt, aux_all = self._sweep(
                         current, anchor, step, states, ctx,
                         update_state=(step == 0))
+                    if step > 0:
+                        # ReZero: learned per-layer/pass update gate.
+                        gate = 1.0 + self.rezero_gates[
+                            :, min(step, 31)].mean()
+                        current = prev + gate * (current - prev)
                     passes_used = step + 1
                     last = step == max_passes - 1
                     can_halt = passes_used >= cfg.loop_min
@@ -1096,10 +1110,22 @@ if _HAS_TORCH:
                 x = accumulated
             else:
                 current = x
+                # MoR: per-token recursion depths from token norms.
+                from .ttt_upgrades import mor_route
+                _scores = x.detach().norm(dim=-1).mean(0).cpu().numpy()
+                _depths = mor_route(_scores, max_depth=max_passes,
+                                    min_depth=min(8, max_passes))
+                ctx["mor_depths"] = _depths
                 for step in range(max_passes):
+                    prev = current
                     current, states, halt, aux_all = self._sweep(
                         current, anchor, step, states, ctx,
                         update_state=(step == 0))
+                    if step > 0:
+                        # ReZero: learned per-layer/pass update gate.
+                        gate = 1.0 + self.rezero_gates[
+                            :, min(step, 31)].mean()
+                        current = prev + gate * (current - prev)
                     passes_used = step + 1
                 ponder = torch.full_like(ponder, float(passes_used))
                 x = current

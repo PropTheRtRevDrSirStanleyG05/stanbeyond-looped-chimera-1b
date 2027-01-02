@@ -452,11 +452,11 @@ def make_optimizer(model, cfg: TrainConfig):
         label = cfg.optimizer if cfg.optimizer == "lomo" \
             else f"{cfg.optimizer}+lomo"
         return fused, label
-    if cfg.optimizer == "galore":
+    if cfg.optimizer in ("galore", "galore2"):
         return GaLoreOptimizer(named, lr=cfg.learning_rate,
                                **{k: v for k, v in rule_kwargs.items()
                                   if k != "momentum"}), "galore"
-    if cfg.optimizer == "apollo":
+    if cfg.optimizer in ("apollo", "apollo_mini"):
         return ApolloOptimizer(named, lr=cfg.learning_rate,
                                **{k: v for k, v in rule_kwargs.items()
                                   if k != "momentum"}), "apollo"
