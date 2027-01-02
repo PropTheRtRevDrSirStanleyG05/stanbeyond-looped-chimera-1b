@@ -1251,6 +1251,53 @@ def _synth_translator_shield(rng: random.Random) -> dict:
             "verified": True}
 
 
+def _synth_block_diffusion(rng: random.Random) -> dict:
+    block = rng.choice([16, 32, 64])
+    return {"prompt": f"Generate the next {block} tokens in block diffusion mode.",
+            "completion": (f"<latent_step>dual-mode shared weights: prefix "
+                           f"committed causally; {block} [MASK] tokens; "
+                           f"bidirectional denoise passes unmask high-"
+                           f"confidence tokens; clean causal commit pass; "
+                           f"check tool tags</latent_step> Block committed."),
+            "verified": True}
+
+
+def _synth_diffusion_repair(rng: random.Random) -> dict:
+    span = rng.choice(["syntax error", "broken numeric claim",
+                       "failed verify assertion"])
+    return {"prompt": f"The draft has a {span}. Repair it.",
+            "completion": (f"<latent_step>AR planner + diffusion refiner: "
+                           f"mask only invalid span; inject verified hint; "
+                           f"bidirectional inpaint 2-4 passes; keep rest of "
+                           f"draft</latent_step> Span repaired in place."),
+            "verified": True}
+
+
+def _synth_consolidation(rng: random.Random) -> dict:
+    verdict = rng.choice(["verified", "unverified"])
+    action = ("fold damped SuLoRA delta into routed experts within "
+              "trust region" if verdict == "verified"
+              else "no consolidation; fast weights stay scratchpad")
+    return {"prompt": f"End of turn, completion {verdict}. Consolidate?",
+            "completion": (f"<latent_step>live consolidation bridge: "
+                           f"{action}; shared expert and embeddings frozen"
+                           f"</latent_step> Done."),
+            "verified": True}
+
+
+def _synth_blended_pathway(rng: random.Random) -> dict:
+    pathway = rng.choice([
+        "unified delta recurrence: one shared QKV projection, delta + "
+        "surprise-Hebbian write, SuLoRA residual",
+        "LIV local filter feeding State Matrix decay in series",
+        "ROSA miss gates TITANS surprise write and landmark nomination"])
+    return {"prompt": "How does the blended mixer process this token?",
+            "completion": (f"<latent_step>blended pathway: {pathway}; JEPA "
+                           f"separate</latent_step> Processed."),
+            "verified": True}
+
+
+
 def fetch_synthetic(spec: SourceSpec, want: int, log):
     rng = random.Random(SEED)
     makers = ([_synth_calc] * 20 + [_synth_solve] * 12 +
@@ -1258,7 +1305,9 @@ def fetch_synthetic(spec: SourceSpec, want: int, log):
               [_synth_latent] * 8 + [_synth_fim] * 10 +
               [_synth_organ] * 10 + [_synth_executive_recall] * 6 +
               [_synth_bm25_ring] * 4 + [_synth_plasticity] * 4 +
-              [_synth_translator_shield] * 4)
+              [_synth_translator_shield] * 4 +
+              [_synth_block_diffusion] * 6 + [_synth_diffusion_repair] * 6 +
+              [_synth_consolidation] * 4 + [_synth_blended_pathway] * 4)
     made = 0
     while made < int(want * 1.35):  # headroom for dedupe losses
         yield rng.choice(makers)(rng)
