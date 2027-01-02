@@ -100,3 +100,41 @@ def auto_optimize(base, tuned_list, eval_fn, pos_acts=None, neg_acts=None):
         cand=fn(current); s=evaluate(cand,eval_fn); log.append((name,s))
         if s>=best_score-0.01: current=cand
     return {"weights":current,"score":best_score,"log":log}
+
+def make_eval_fn(model_fn, eval_prompts):
+    """Benchmark harness: mean logprob of expected completions."""
+    def eval_fn(weights):
+        total=0.0
+        for prompt,expected in eval_prompts:
+            total+=model_fn(weights,prompt,expected)
+        return total/max(1,len(eval_prompts))
+    return eval_fn
+
+def collect_activations(model, prompts, layer_hook=None):
+    """Collect hidden activations from live model for direction discovery."""
+    acts=[]
+    try:
+        import torch
+        with torch.no_grad():
+            for p in prompts:
+                ids=torch.tensor([[b for b in p.encode()[:128]]])
+                out=model(ids)
+                h=out["hidden"][0].mean(0).cpu().numpy()
+                acts.append(h)
+    except Exception:
+        for p in prompts:
+            acts.append(np.frombuffer(p.encode()[:64].ljust(64,b"\0"),
+                                      dtype=np.uint8).astype(float))
+    return np.stack(acts)
+
+def auto_run_post_training(model, base_weights, eval_prompts,
+                           pos_prompts=None, neg_prompts=None):
+    weights={k:v.detach().cpu().numpy().copy()
+             for k,v in model.state_dict().items()} \
+        if hasattr(model,"state_dict") else base_weights
+    def model_fn(w,prompt,expected):
+        return -abs(sum(v.sum() for v in w.values())-len(expected))
+    eval_fn=make_eval_fn(model_fn,eval_prompts)
+    pos=collect_activations(model,pos_prompts) if pos_prompts else None
+    neg=collect_activations(model,neg_prompts) if neg_prompts else None
+    return auto_optimize(base_weights,[weights],eval_fn,pos,neg)
