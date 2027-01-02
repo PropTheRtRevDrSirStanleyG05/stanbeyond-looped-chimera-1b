@@ -700,7 +700,8 @@ class Trainer:
             if step % cfg.save_every == 0:
                 self.save_checkpoint(step)
         self.save_checkpoint(step)
-        log_summary = self.training_logger.finish(
+        log_summary = from .native_mobile_federated import federated_merge, export_native_spec
+        self.training_logger.finish(
             steps=step,
             final_loss=history[-1]["loss"] if history else None)
         return {"steps": step, "history": history,
