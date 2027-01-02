@@ -72,6 +72,8 @@ class GuiSettings:
     auto_rl: bool = True
     blended_chimera: bool = True
     lossslice: bool = True
+    generation_mode: str = "autoregressive"
+    live_consolidation: bool = False
     identity_dir: str = ""  # Soul.md/Memory.md/Personality.md folder
 
     def validate(self) -> list[str]:

@@ -528,3 +528,13 @@ checkbox is unchecked to avoid double-counting.
   LossSlice/annealing/RL. Dynamic sequence packing (state reset at
   <eos>), modality bucketing, int8 moments, selective recomputation,
   torch.compile scan flag. Speedup figures are estimates.
+
+- **Block Diffusion / AR Planner+Diffusion Refiner / Dual-Mode Shared
+  Weights** (`diffusion.py`, additive, zero removals, AR default):
+  causal vs block-bidirectional (B<=64) modes on same weights;
+  masked block denoising via loop passes + causal commit; verifier-
+  failed span inpainting 2-4 passes. GGUF export locked causal.
+- **Live consolidation bridge** (`consolidation.py`): fast recurrent
+  state updates slow backbone only via verifier-gated damped SuLoRA
+  folding / surprise LOMO / EMA distillation, trust region, routed
+  experts only, toggle off by default.

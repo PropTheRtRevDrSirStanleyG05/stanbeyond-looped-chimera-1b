@@ -148,6 +148,8 @@ class ChimeraConfig:
     # Hebbian). Runtime features; no stored parameters.
     central_executive: bool = True
     bm25_ring_injection: bool = True
+    generation_mode: str = "autoregressive"  # |block_diffusion|ar_diffusion_repair
+    live_consolidation: bool = False  # fast->slow bridge toggle
     blended_chimera: bool = True  # 9 branches -> 3 pathways + JEPA
     lossslice: bool = True        # auto-gated by supervision density
     lossslice_replay: int = 128   # bounded replay window B
