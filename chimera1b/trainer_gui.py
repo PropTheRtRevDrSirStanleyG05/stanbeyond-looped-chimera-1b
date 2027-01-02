@@ -761,6 +761,9 @@ def render_media_panel(settings: GuiSettings, chimera_hidden,
     if not settings.media_render:
         return {"rendered": False, "reason": "media_render disabled"}
     from .media_dit import MediaDiT
+    from .media_diffusion import LazyMediaDiffusion, MediaTrainingPlan
+    _lazy = LazyMediaDiffusion(); _lazy.load()
+    _plan = MediaTrainingPlan()
     model = MediaDiT()
     frames = model.sample(
         chimera_hidden, stream_dir=output_dir
