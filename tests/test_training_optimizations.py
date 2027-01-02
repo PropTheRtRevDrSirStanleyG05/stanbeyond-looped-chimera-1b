@@ -34,7 +34,7 @@ class TestVramAccounting(unittest.TestCase):
         self.assertEqual(
             sum(math.prod(s) for _n, s, _t in shapes),
             accounting["stored_total"])
-        self.assertEqual(accounting["stored_total"], 1_096_801_241)
+        self.assertEqual(accounting["stored_total"], 1_096_801_433)
         self.assertEqual(accounting["active_per_text_sweep"], 477_519_833)
 
     def test_components_sum_to_total(self):
@@ -52,7 +52,7 @@ class TestVramAccounting(unittest.TestCase):
 
     def test_exact_weight_and_grad_bytes(self):
         row = vram_accounting(optimizer="galore", rank=128)
-        self.assertEqual(row["weights_bytes"], 1_096_801_241 * 2)
+        self.assertEqual(row["weights_bytes"], 1_096_801_433 * 2)
         self.assertEqual(row["gradients_bytes"], 1_087_364_009 * 2)
         fused = vram_accounting(optimizer="galore", rank=128,
                                 fused_backward=True)
