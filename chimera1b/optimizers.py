@@ -270,6 +270,10 @@ def parameter_shapes(cfg: ChimeraConfig) -> list[tuple[str, tuple, bool]]:
         ("attention.sink_k", (cfg.ring_sink_slots, cfg.attn_kv_dim), True),
         ("attention.sink_v", (cfg.ring_sink_slots, cfg.attn_kv_dim), True),
         ("final_norm.weight", (d,), True),
+    ] + [shape for i in range(cfg.mtp_heads) for shape in (
+        (f"mtp_adapters.{i}.0.weight", (cfg.mtp_rank, d), True),
+        (f"mtp_adapters.{i}.1.weight", (d, cfg.mtp_rank), True),
+    )] + [
         ("vision_proj.weight", (d, cfg.vision_patch_dim), True),
         ("vision_x.weight", (cfg.vision_coord_table, d), True),
         ("vision_y.weight", (cfg.vision_coord_table, d), True),

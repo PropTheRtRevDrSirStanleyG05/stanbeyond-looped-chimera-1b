@@ -59,7 +59,7 @@ class TestParameterAccounting(unittest.TestCase):
             a["active_per_text_sweep"],
             a["stored_total"] - a["inactive_routed_expert_params"]
             - a["vision_projection"] - a["audio_projection"]
-            - a["jepa_ema_targets_stored"])
+            - a["jepa_ema_targets_stored"] - a["mtp_heads"])
         self.assertEqual(a["inactive_routed_expert_params"],
                          36 * a["expert_params"])
 

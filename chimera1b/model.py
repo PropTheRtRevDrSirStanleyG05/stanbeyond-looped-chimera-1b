@@ -940,6 +940,12 @@ if _HAS_TORCH:
                 rank=min(cfg.internal_pseudo_rank, cfg.d_model),
                 vocab_size=cfg.vocab_size) if cfg.internal_pseudo else None
             self.final_norm = RMSNorm(cfg.d_model)
+            # MTP heads: low-rank adapters predicting +2..+4 tokens
+            # (shared tied embedding head), self-speculation at inference.
+            self.mtp_adapters = nn.ModuleList(
+                nn.Sequential(_lin(cfg.d_model, cfg.mtp_rank),
+                              _lin(cfg.mtp_rank, cfg.d_model))
+                for _ in range(cfg.mtp_heads))
             # Encoder-free vision: single linear patch projection +
             # factorized 2D coordinate embeddings + norm.  No ViT, no mmproj.
             self.vision_proj = _lin(cfg.vision_patch_dim, cfg.d_model)

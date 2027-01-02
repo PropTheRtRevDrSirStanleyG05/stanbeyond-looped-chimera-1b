@@ -150,6 +150,11 @@ class ChimeraConfig:
     bm25_ring_injection: bool = True
     generation_mode: str = "autoregressive"  # |block_diffusion|ar_diffusion_repair
     live_consolidation: bool = False  # fast->slow bridge toggle
+    mtp_heads: int = 3               # multi-token prediction heads
+    mtp_rank: int = 128
+    branch_dropout_warmup: float = 0.25  # aux anneal-in fraction
+    grammar_constrained_decoding: bool = True
+    media_diffusion: bool = True     # lazy callable, separate weights
     blended_chimera: bool = True  # 9 branches -> 3 pathways + JEPA
     lossslice: bool = True        # auto-gated by supervision density
     lossslice_replay: int = 128   # bounded replay window B
@@ -321,16 +326,17 @@ def parameter_accounting(cfg: ChimeraConfig) -> dict:
             vocab_size=cfg.vocab_size)
     else:
         internal_pseudo = 0
+    mtp = cfg.mtp_heads * 2 * d * cfg.mtp_rank
     stored_total = (
         embedding + loop_embedding + final_norm + attention + vision + audio
-        + jepa_ema_targets + cfg.n_blocks * per_block + internal_pseudo
+        + jepa_ema_targets + cfg.n_blocks * per_block + internal_pseudo + mtp
     )
     trainable_total = stored_total - jepa_ema_targets - router_biases
 
     inactive_experts = cfg.n_blocks * (cfg.n_routed_experts - cfg.moe_top_k) \
         * expert
     active_per_text_sweep = (
-        stored_total - inactive_experts - vision - audio - jepa_ema_targets
+        stored_total - inactive_experts - vision - audio - jepa_ema_targets - mtp
     )
 
     return {
@@ -352,6 +358,7 @@ def parameter_accounting(cfg: ChimeraConfig) -> dict:
         "trainable_total": trainable_total,
         "active_per_text_sweep": active_per_text_sweep,
         "inactive_routed_expert_params": inactive_experts,
+        "mtp_heads": cfg.mtp_heads * 2 * d * cfg.mtp_rank,
         "internal_pseudo_organs": internal_pseudo,
     }
 

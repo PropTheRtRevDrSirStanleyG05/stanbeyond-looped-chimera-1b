@@ -1417,6 +1417,7 @@ COMPONENT_COVERAGE = {
     "lossslice_packing": "_synth_lossslice_packing",
     "identity_negative_memory": "_synth_identity_negative",
     "internal_simulators": "_synth_simulators",
+    "mtp_grammar_media": "_synth_mtp_grammar_media",
 }
 
 
@@ -1440,6 +1441,20 @@ def _synth_simulators(rng: random.Random) -> dict:
 
 
 
+def _synth_mtp_grammar_media(rng: random.Random) -> dict:
+    kind = rng.choice([
+        "multi-token prediction heads plan bytes ahead",
+        "branch-dropout curriculum anneals aux heads in",
+        "grammar FSM mask constrains JSON bytes",
+        "lazy media diffusion renders from Chimera hidden states",
+        "axial space-time attention mixes frames recurrently",
+        "rectified flow few-step render"])
+    return {"prompt": f"Use: {kind}.",
+            "completion": (f"<latent_step>{kind}</latent_step> Done."),
+            "verified": True}
+
+
+
 def fetch_synthetic(spec: SourceSpec, want: int, log):
     rng = random.Random(SEED)
     makers = ([_synth_calc] * 20 + [_synth_solve] * 12 +
@@ -1455,7 +1470,7 @@ def fetch_synthetic(spec: SourceSpec, want: int, log):
               [_synth_ring_attention] * 4 + [_synth_multimodal] * 4 +
               [_synth_annealing_needle] * 4 + [_synth_rl_reward] * 4 +
               [_synth_lossslice_packing] * 4 +
-              [_synth_identity_negative] * 4 + [_synth_simulators] * 8)
+              [_synth_identity_negative] * 4 + [_synth_simulators] * 8 + [_synth_mtp_grammar_media] * 6)
     made = 0
     while made < int(want * 1.35):  # headroom for dedupe losses
         row = rng.choice(makers)(rng)

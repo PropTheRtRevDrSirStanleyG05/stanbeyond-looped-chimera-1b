@@ -19,8 +19,8 @@ unroll export.
 
 | Quantity | Value |
 |---|---|
-| Stored parameters | **1,095,621,593** (~1.096B — slightly over 1B, definitively under 2B) |
-| Trainable parameters | 1,086,184,361 |
+| Stored parameters | **1,096,801,241** (~1.096B — slightly over 1B, definitively under 2B) |
+| Trainable parameters | 1,087,364,009 |
 | Active per text sweep (1 pass through 6 blocks) | **477,519,833** (~478M) |
 | d_model / unique blocks | 1536 / 6, looped 8–32× with ACT halting |
 | MoE | 1 shared + 8 routed SwiGLU experts, top-2, aux-loss-free balancing |
@@ -265,13 +265,13 @@ facts), editable `identity/Soul.md`/`Memory.md`/`Personality.md`, BM25
 retrieval injection into the resident KV ring, code-safe translator
 (English + programming languages training), and opt-in live plasticity
 (Forward-Forward SuLoRA + three-factor Hebbian, base frozen). See
-docs/ARCHITECTURE.md. Stored 1,095,621,593 / active 477,519,833.
+docs/ARCHITECTURE.md. Stored 1,096,801,241 / active 477,519,833.
 
 Blended Chimera (3 unified pathways + JEPA), Chimera-LossSlice
 (auto density-gated), automatic long-context annealing (final 10%)
 and verification-grounded GRPO/RLOO RL (no critic) are implemented
 in the architecture; see docs/ARCHITECTURE.md. Stored
-1,095,621,593 / active 477,519,833 per text sweep.
+1,096,801,241 / active 477,519,833 per text sweep.
 
 
 ## Current architecture (v0.3.0, 2027-01-01)
@@ -285,6 +285,6 @@ shared weights, live fast->slow consolidation, latent world-model
 rollouts + JEPA state-transition head + tree_sim MCTS, 13 internal
 deterministic simulators/sandboxes, optimized layer organization
 (docs/LAYER_ORGANIZATION.md), dataset synthetic coverage for every
-component (COMPONENT_COVERAGE). Stored 1,095,621,593 / trainable
-1,086,184,361 / active 477,519,833. No trained weights; all
+component (COMPONENT_COVERAGE). Stored 1,096,801,241 / trainable
+1,087,364,009 / active 477,519,833. No trained weights; all
 capability/speedup figures are design estimates.
