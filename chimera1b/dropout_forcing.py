@@ -14,7 +14,9 @@ def historical_value_dropout(values, history_len: int, p: float = 0.3,
     rng = rng or np.random.default_rng()
     mask = (rng.random(v.shape[:-1]) >= p).astype(np.float64)
     mask[..., history_len:] = 1.0
-    return v * mask[..., None] / (1.0 - p)
+    scale = np.ones_like(mask)
+    scale[..., :history_len] = mask[..., :history_len] / (1.0 - p)
+    return v * scale[..., None]
 
 
 def drop_history_kv(keys, values, keep_ratio: float = 0.7, rng=None):
