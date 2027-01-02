@@ -1399,7 +1399,7 @@ def _synth_identity_negative(rng: random.Random) -> dict:
 # Every architectural component -> synthetic maker(s) teaching it.
 # Coverage test asserts no component is untaught.
 def _synth_kv_weight(rng):
-    return {"text": f"[case {rng.randrange(10**9)}] OARS-KV RefMem PRO-KV CalKV NG-LoRA weight editing task arithmetic abliteration"}
+    return {"prompt": f"[case {rng.randrange(10**9)}] KV weight techniques", "completion": "OARS-KV RefMem PRO-KV CalKV NG-LoRA task arithmetic abliteration"}
 COMPONENT_COVERAGE = {
     "arithmetic_organ": "_synth_organ", "calc": "_synth_calc",
     "solve_egraph": "_synth_solve", "verify": "_synth_verify",
