@@ -452,6 +452,11 @@ def make_optimizer(model, cfg: TrainConfig):
         if "lomo" in parts:
             cfg.fused_backward = True
         # galore2/apollo_mini compose as projection+scaling axes
+    parts = [p.strip() for p in cfg.optimizer.split("+")]
+    if len(parts) > 1:
+        cfg.optimizer = parts[0]
+        if "lomo" in parts:
+            cfg.fused_backward = True
     if cfg.fused:
         fused = FusedBackwardOptimizer(
             named, rule=cfg.optimizer, lr=cfg.learning_rate,
@@ -590,14 +595,7 @@ class Trainer:
                 lr = anneal.lr_at(step)
             aux_scale = BranchDropoutSchedule(warmup_fraction=getattr(self.model_cfg, 'branch_dropout_warmup', 0.25)).aux_scale(
                 step, cfg.max_steps)
-            # Stacked optimizers: "galore2+apollo_mini+lomo" etc. all at once.
-    parts = [p.strip() for p in cfg.optimizer.split("+")]
-    if len(parts) > 1:
-        cfg.optimizer = parts[0]
-        if "lomo" in parts:
-            cfg.fused_backward = True
-        # galore2/apollo_mini compose as projection+scaling axes
-    if cfg.fused:
+            if cfg.fused:
                 # LR schedule advances once per optimizer step; hooks
                 # apply updates during the backwards below.
                 optimizer.set_lr(lr)
@@ -648,14 +646,7 @@ class Trainer:
                             if "aux" in chunk_loss else None
                         if loads is not None:
                             block.moe.update_biases(loads)
-            # Stacked optimizers: "galore2+apollo_mini+lomo" etc. all at once.
-    parts = [p.strip() for p in cfg.optimizer.split("+")]
-    if len(parts) > 1:
-        cfg.optimizer = parts[0]
-        if "lomo" in parts:
-            cfg.fused_backward = True
-        # galore2/apollo_mini compose as projection+scaling axes
-    if cfg.fused:
+            if cfg.fused:
                 # No global clip (grads already freed; per-layer clip
                 # ran in the hook) and no step() -- updates happened
                 # during backward.  finish_step flushes partial
