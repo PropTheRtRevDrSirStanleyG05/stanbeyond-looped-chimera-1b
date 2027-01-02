@@ -320,7 +320,7 @@ measured peak VRAM every log step.
 | Combo (cpu_offload ckpt unless noted) | Weights | Grads | Opt state | Proj | Act~ | Total~ |
 |---|---:|---:|---:|---:|---:|---:|
 | adamw8bit standard (resident; paged lowers steady state) | 2.17 | 2.15 | 2.15 | 0 | 0.07 | **7.04 GB** |
-| **galore rank128 standard (default)** | 2.17 | 2.15 | 0.93 | 0.10 | 0.07 | **5.92 GB** |
+| **galore rank128 standard** | 2.17 | 2.15 | 0.93 | 0.10 | 0.07 | **5.92 GB** |
 | galore rank256 standard | 2.17 | 2.15 | 1.74 | 0.21 | 0.07 | **6.84 GB** |
 | apollo rank128 standard | 2.17 | 2.15 | 0.93 | 0.10 | 0.07 | **5.92 GB** |
 | **galore+lomo rank128** | 2.17 | 0.02 | 0.93 | 0.10 | 0.07 | **3.79 GB** |
