@@ -40,7 +40,7 @@ on:
       version:
         description: "Release version tag (must match pyproject.toml version)"
         required: true
-        default: "v0.2.1"
+        default: "v0.3.0"
         type: string
       dataset_asset_url:
         description: "Optional direct URL to stanbeyond-chimera-dataset.zip (overrides building the dataset in CI)"
@@ -356,9 +356,9 @@ jobs:
           models is claimed or proven** -- those figures from the design
           thread are targets/hypotheses to test once a model is trained.
 
-          - Stored parameters: **1,084,335,907** (~1.084B, slightly over
+          - Stored parameters: **1,086,258,161** (~1.086B, slightly over
             1B, definitively under 2B); active per text sweep:
-            **532,257,571** (~532M). Six unique macro-blocks looped
+            **534,179,825** (~534M). Six unique macro-blocks looped
             8 (easy) to 24-32 (hard) passes with ACT halting.
           - All nine Chimera components, sparse MoE (1 shared + 8 routed,
             top-2), encoder-free multimodality, one NoPE sparse-attention
