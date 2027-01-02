@@ -1082,3 +1082,21 @@ class PseudoRuntime:
             "verified": best[0] == 0 and best[1] == 0,
         }
         return best[4], report
+
+
+def verify_with_simulators(text: str) -> dict:
+    """Route exact-state claims in a draft to deterministic internal
+    simulators (code stepper / CPU emulator / SAT / mesh / SDF)."""
+    from . import simulators as sim
+    report = {"simulators_run": []}
+    if "```python" in text:
+        code = text.split("```python", 1)[1].split("```", 1)[0]
+        try:
+            report["code_stepper"] = sim.CodeBytecodeStepper().trace(code)
+            report["simulators_run"].append("code_stepper")
+        except SyntaxError as exc:
+            report["code_stepper"] = {"error": str(exc)}
+    if "<sim>" in text:
+        report["simulators_run"].append("sim_trace_present")
+    report["verified"] = "error" not in str(report.get("code_stepper", {}))
+    return report

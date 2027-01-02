@@ -165,6 +165,11 @@ class ChimeraConfig:
         assert self.attn_q_heads % self.attn_kv_heads == 0, "GQA grouping"
         assert self.chunk_size > 0, "chunk_size must be positive"
         assert self.ce_chunk_size > 0, "ce_chunk_size must be positive"
+        assert self.generation_mode in (
+            "autoregressive", "block_diffusion", "ar_diffusion_repair"), \
+            f"bad generation_mode {self.generation_mode!r}"
+        assert self.d_model % 64 == 0 and self.n_blocks > 0
+        assert 0 < self.moe_top_k <= self.n_routed_experts
 
     # -- derived sizes -----------------------------------------------------
     @property

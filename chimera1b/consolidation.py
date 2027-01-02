@@ -40,6 +40,7 @@ class ConsolidationBridge:
         self._snapshot: dict[str, np.ndarray] = {}
         self._ema: dict[str, np.ndarray] = {}
         self.events: list[dict] = []
+        self._slow_copies: dict = {}
 
     @staticmethod
     def _hash(w: np.ndarray) -> str:

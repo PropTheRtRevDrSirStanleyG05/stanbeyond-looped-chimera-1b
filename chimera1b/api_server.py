@@ -179,7 +179,7 @@ class Engine:
         """Block Diffusion / AR+repair via dual-mode shared weights."""
         import torch
         from .diffusion import BlockDiffusionDecoder, DiffusionConfig
-        from .tokenizer import EOS
+        from .tokenizer import MASK
         device = ids.device
         def model_fn(seq, mode="causal"):
             with torch.no_grad():
@@ -189,7 +189,7 @@ class Engine:
                           if mode == "block_bidirectional" else "causal"))
             return out["logits"][0].detach().cpu().numpy()
         decoder = BlockDiffusionDecoder(
-            model_fn, mask_id=EOS,
+            model_fn, mask_id=MASK,
             config=DiffusionConfig(block_size=min(64, max_tokens)))
         prefix = ids[0].detach().cpu().tolist()
         block = decoder.generate_block(prefix)
@@ -210,7 +210,8 @@ class Engine:
             # so fold into a maintained slow copy keyed per block and
             # write back through adapter_b (d x rank) scaled update.
             name = f"blocks.{i}.delta_recurrence.slow"
-            slow_np = np.eye(delta.adapter_a.weight.shape[1])
+            slow_np = self.consolidation._slow_copies.setdefault(
+                name, np.eye(delta.adapter_a.weight.shape[1]))
             self.consolidation.register_anchor(name, slow_np)
             events.append(self.consolidation.fold_sulora(
                 name, slow_np,
@@ -300,7 +301,7 @@ def handle_request(engine: Engine, method: str, path: str,
                                    "type": "invalid_request"}}
         try:
             result = engine.chat(
-                messages, max_tokens=int(body.get("max_tokens", 512)),
+                messages, max_tokens=max(1, min(8192, int(body.get("max_tokens", 512)))),
                 language=body.get("language"))
         except RuntimeError as exc:
             return 503, {"error": {"message": str(exc),

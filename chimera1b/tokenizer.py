@@ -67,6 +67,11 @@ SYSTEM = _special("<system>")
 USER = _special("<user>")
 ASSISTANT = _special("<assistant>")
 END_TURN = _special("<end_turn>")
+MASK = _special("<mask>")          # block diffusion
+SIM = _special("<sim>")            # simulator traces
+SIM_END = _special("</sim>")
+TREE_SIM = _special("<tree_sim>")  # MCTS search
+TREE_SIM_END = _special("</tree_sim>")
 
 ID_TO_SPECIAL = {v: k for k, v in SPECIAL_TOKENS.items()}
 # Longest-first so e.g. </think> wins over any shorter prefix match.

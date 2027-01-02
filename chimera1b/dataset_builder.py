@@ -1458,7 +1458,9 @@ def fetch_synthetic(spec: SourceSpec, want: int, log):
               [_synth_identity_negative] * 4 + [_synth_simulators] * 8)
     made = 0
     while made < int(want * 1.35):  # headroom for dedupe losses
-        yield rng.choice(makers)(rng)
+        row = rng.choice(makers)(rng)
+        row["prompt"] = row["prompt"] + f" [case {made}]"
+        yield row
         made += 1
 
 

@@ -690,3 +690,10 @@ def quantize_moments_int8(moment):
     arr = np.asarray(moment, dtype=np.float64)
     scale = float(np.max(np.abs(arr))) / 127.0 or 1.0
     return np.round(arr / scale).astype(np.int8), scale
+
+
+def run_self_play_round(generate_fn, verify_fn, rounds: int = 8) -> dict:
+    """Self-play verifier loop hook for training (kept verified
+    traces feed RL/annealing phases)."""
+    from .simulators import self_play_verifier_loop
+    return self_play_verifier_loop(generate_fn, verify_fn, rounds=rounds)
