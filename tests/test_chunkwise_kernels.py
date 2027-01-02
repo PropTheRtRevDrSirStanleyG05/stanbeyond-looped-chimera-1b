@@ -302,7 +302,7 @@ class TestTorchEquivalence(unittest.TestCase):
         same input/state: outputs, final states, and parameter grads."""
         from chimera1b.model import (GatedDeltaNetBranch, LIVBranch,
                                      RMABranch, TTTE2EBranch)
-        cfg_seq = replace(tiny_test_fixture(), use_chunkwise=False)
+        cfg_seq = replace(tiny_test_fixture(), blended_chimera=False, use_chunkwise=False)
         for cls in (LIVBranch, TTTE2EBranch, GatedDeltaNetBranch,
                     RMABranch):
             for cs in (4, 7, 64):
@@ -350,9 +350,9 @@ class TestTorchEquivalence(unittest.TestCase):
 
     def test_full_model_chunkwise_vs_sequential(self):
         from chimera1b.model import LoopedChimera
-        cfg_cw = replace(tiny_test_fixture(), use_chunkwise=True,
+        cfg_cw = replace(tiny_test_fixture(), blended_chimera=False, use_chunkwise=True,
                          chunk_size=16)
-        cfg_seq = replace(tiny_test_fixture(), use_chunkwise=False)
+        cfg_seq = replace(tiny_test_fixture(), blended_chimera=False, use_chunkwise=False)
         torch.manual_seed(4)
         model_cw = LoopedChimera(cfg_cw)
         model_seq = LoopedChimera(cfg_seq)

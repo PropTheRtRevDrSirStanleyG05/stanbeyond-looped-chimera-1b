@@ -1113,7 +1113,9 @@ if _HAS_TORCH:
         @torch.no_grad()
         def update_jepa_ema(self, momentum: float = 0.999) -> None:
             for block in self.blocks:
-                block.mixer.branches["jepa"].update_ema(momentum)
+                jepa = getattr(block.mixer, "jepa", None) or \
+                    block.mixer.branches["jepa"]
+                jepa.update_ema(momentum)
 
         def count_parameters(self) -> dict:
             trainable = sum(p.numel() for p in self.parameters()
