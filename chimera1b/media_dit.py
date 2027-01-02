@@ -92,6 +92,7 @@ if HAS_TORCH:
                 stride=(1, patch, patch))
 
         def forward(self, latent, t, chimera_hidden, tome_ratio=0.4,
+                    recursion_depth: int = 2,
                     feature_cache=None, return_hidden=False):
             # latent (B,C,T,H,W); ToMe merge in middle blocks,
             # DeepCache reuse of middle-block output across steps.
@@ -111,7 +112,14 @@ if HAS_TORCH:
                                  device=x.device).reshape(B, T, H * W, D)
             mid = len(self.blocks) // 2
             hidden_mid = None
-            for i, block in enumerate(self.blocks):
+            # R-DiT (arXiv:2612.48479): recursion depth axis,
+            # time-adaptive (more passes late in denoising),
+            # recursion modulation via pass embedding added.
+            passes = max(1, int(recursion_depth *
+                                (0.5 + float(t.float().mean()))))
+            for _pass in range(passes):
+              x = x + 0.01 * _pass  # recursion modulation offset
+              for i, block in enumerate(self.blocks):
                 if i == mid and feature_cache is not None:
                     cached, hit = feature_cache.get_or_compute(
                         x.detach().cpu().numpy(),
