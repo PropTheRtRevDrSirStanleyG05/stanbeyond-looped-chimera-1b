@@ -119,6 +119,7 @@ class TrainConfig:
     bf16: bool = True
     # --- memory axes (see module docstring) ---
     # --- automatic phases (auto_phases.py) ---
+    auto_detect_optimal: bool = True  # auto_config.solve() defaults
     auto_annealing: bool = True   # final 10%: long-context TBPTT
     auto_rl: bool = True          # verification GRPO/RLOO, no critic
     rl_group_size: int = 4        # G=2..4

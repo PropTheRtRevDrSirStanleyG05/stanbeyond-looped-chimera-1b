@@ -521,3 +521,10 @@ checkbox is unchecked to avoid double-counting.
   critic/reference model (SuLoRA snapshot reference), deterministic
   verifier rewards (+1 syntax, +1 exact calc, +0.5 grounded cite,
   -0.2 ponder/ungrounded), std==0 groups skip backward.
+
+- **Auto-Detect-Optimal trainer** (`auto_config.py`): live model/GPU/
+  dataset introspection selects rank, TBPTT, checkpoint tier
+  (gpu if free VRAM >1.8GB else cpu_offload), batch/accum, LR/warmup,
+  LossSlice/annealing/RL. Dynamic sequence packing (state reset at
+  <eos>), modality bucketing, int8 moments, selective recomputation,
+  torch.compile scan flag. Speedup figures are estimates.
