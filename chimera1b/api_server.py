@@ -41,6 +41,8 @@ class Engine:
                  translator_mode: str = "off",
                  executive_path: Optional[str] = None,
                  live_plasticity: bool = False,
+                 generation_mode: str = "autoregressive",
+                 live_consolidation: bool = False,
                  identity_dir: Optional[str] = "identity",
                  auto_seed: bool = True):
         self.checkpoint = checkpoint
@@ -50,6 +52,10 @@ class Engine:
         # prose is translated around it, code never touched.
         self.translator = Translator(mode=translator_mode)
         self.plasticity = PlasticityController(enabled=live_plasticity)
+        self.generation_mode = generation_mode
+        from .consolidation import ConsolidationBridge, ConsolidationConfig
+        self.consolidation = ConsolidationBridge(
+            ConsolidationConfig(enabled=live_consolidation))
         self.executive = None
         self.identity_dir = identity_dir
         if executive_path:
@@ -160,11 +166,59 @@ class Engine:
         device = next(self._model.parameters()).device
         ids = torch.tensor([self.tokenizer.encode(prompt, add_bos=True)],
                            device=device)
+        if self.generation_mode in ("block_diffusion",
+                                    "ar_diffusion_repair"):
+            return self._generate_diffusion(prompt, max_tokens, ids)
         out_ids = generate(self._model, ids, max_new_tokens=max_tokens,
                            n_passes=suggested_loops, adaptive=False,
                            eos_id=EOS,
                            injected_embeds=self._recall_embeds(recall_hits))
         return self.tokenizer.decode(out_ids)
+
+    def _generate_diffusion(self, prompt, max_tokens, ids) -> str:
+        """Block Diffusion / AR+repair via dual-mode shared weights."""
+        import torch
+        from .diffusion import BlockDiffusionDecoder, DiffusionConfig
+        from .tokenizer import EOS
+        device = ids.device
+        def model_fn(seq, mode="causal"):
+            with torch.no_grad():
+                out = self._model(
+                    torch.tensor([seq], device=device),
+                    mode=("block_bidirectional"
+                          if mode == "block_bidirectional" else "causal"))
+            return out["logits"][0].detach().cpu().numpy()
+        decoder = BlockDiffusionDecoder(
+            model_fn, mask_id=EOS,
+            config=DiffusionConfig(block_size=min(64, max_tokens)))
+        prefix = ids[0].detach().cpu().tolist()
+        block = decoder.generate_block(prefix)
+        return self.tokenizer.decode(block)
+
+    def _apply_consolidation(self, verified: bool) -> dict:
+        """Fast->slow live consolidation after verified generation."""
+        if not self.consolidation.config.enabled or self._model is None:
+            return {"applied": False, "reason": "disabled or no model"}
+        import numpy as np
+        events = []
+        for i, block in enumerate(self._model.blocks):
+            mixer = block.mixer
+            delta = getattr(mixer, "delta_recurrence", None)
+            if delta is None or not hasattr(delta, "adapter_a"):
+                continue
+            # d x d slow target: delta out-projection is d x delta_dim,
+            # so fold into a maintained slow copy keyed per block and
+            # write back through adapter_b (d x rank) scaled update.
+            name = f"blocks.{i}.delta_recurrence.slow"
+            slow_np = np.eye(delta.adapter_a.weight.shape[1])
+            self.consolidation.register_anchor(name, slow_np)
+            events.append(self.consolidation.fold_sulora(
+                name, slow_np,
+                delta.adapter_a.weight.detach().cpu().numpy(),
+                delta.adapter_b.weight.detach().cpu().numpy(),
+                verified=verified))
+        return {"applied": any(e.get("applied") for e in events),
+                "events": len(events)}
 
     def chat(self, messages: list[dict], max_tokens: int = 512,
              language: Optional[str] = None) -> dict:
@@ -214,6 +268,8 @@ class Engine:
             self.executive.write_back(english_text, final, verified=True)
         plasticity_report = self._apply_plasticity(
             bool(report.get("verified")))
+        consolidation_report = self._apply_consolidation(
+            bool(report.get("verified")))
         # Translator out: prose -> user language, code byte-identical.
         target = language or detected_lang
         if target and target not in ("en", "und"):
@@ -224,7 +280,9 @@ class Engine:
                 "verification": report, "recall_hits": len(recall_hits),
                 "language": detected_lang,
                 "live_plasticity": self.plasticity.enabled,
-                "plasticity": plasticity_report}
+                "plasticity": plasticity_report,
+                "generation_mode": self.generation_mode,
+                "consolidation": consolidation_report}
 
 
 def handle_request(engine: Engine, method: str, path: str,

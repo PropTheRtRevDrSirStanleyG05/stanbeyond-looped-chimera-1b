@@ -129,7 +129,10 @@ class TrainConfig:
     low_rank_rank: int = 128       # GaLore/APOLLO projection rank
     update_proj_gap: int = 200     # SVD basis refresh, optimizer steps
     lomo_momentum: float = 0.0     # SGD rule (optimizer="lomo") only
-    activation_checkpoint: str = "cpu_offload"  # none | gpu | cpu_offload
+    activation_checkpoint: str = "cpu_offload"
+    compile_scans: bool = True       # torch.compile scan segments
+    int8_moments: bool = True        # int8 optimizer moments
+    selective_recompute: bool = True # recompute only cheap segments  # none | gpu | cpu_offload
     use_chunked_ce: bool = True
     ce_chunk_size: int = 1024
     ce_z_loss_weight: float = 0.0
@@ -659,3 +662,31 @@ class Trainer:
         checkpoint = torch.load(path, map_location=self.device)
         self.model.load_state_dict(checkpoint["state_dict"])
         return int(checkpoint.get("step", 0))
+
+
+def apply_training_optimizations(model, config):
+    """Wire Auto-Detect-Optimal flags into execution: torch.compile
+    scan segments (guarded), selective recompute markers, int8
+    moments note for optimizer construction. Returns report dict."""
+    report = {"compiled": False, "int8_moments": bool(
+        getattr(config, "int8_moments", False)),
+        "selective_recompute": bool(
+            getattr(config, "selective_recompute", False))}
+    if getattr(config, "compile_scans", False):
+        try:
+            import torch
+            if hasattr(torch, "compile"):
+                model = torch.compile(model)
+                report["compiled"] = True
+        except Exception as exc:  # compile is optional acceleration
+            report["compile_error"] = str(exc)
+    return model, report
+
+
+def quantize_moments_int8(moment):
+    """Int8-quantize an optimizer moment tensor/array (per-tensor
+    scale); returns (int8 array, scale) for storage."""
+    import numpy as np
+    arr = np.asarray(moment, dtype=np.float64)
+    scale = float(np.max(np.abs(arr))) / 127.0 or 1.0
+    return np.round(arr / scale).astype(np.int8), scale

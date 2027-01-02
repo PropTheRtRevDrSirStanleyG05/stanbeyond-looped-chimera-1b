@@ -784,7 +784,8 @@ if _HAS_TORCH:
             return out.transpose(1, 2).reshape(
                 q.shape[0], q.shape[2], cfg.attn_q_dim)
 
-        def forward(self, x, surprise=None, injected=None):
+        def forward(self, x, surprise=None, injected=None,
+                    bidirectional=False, slice_indices=None):
             """Sequence forward with ring-buffer visibility mask: each
             position attends to sink slots, the last ``sliding`` positions,
             and the top-surprise landmark positions (causal)."""
@@ -810,7 +811,8 @@ if _HAS_TORCH:
             causal = pos.unsqueeze(0) >= pos.unsqueeze(1)      # key<=query
             sliding = (pos.unsqueeze(0) - pos.unsqueeze(1)) \
                 < cfg.ring_sliding_slots
-            visible = causal & sliding
+            visible = (torch.ones_like(causal) if bidirectional
+                       else causal & sliding)
             if surprise is not None and T > cfg.ring_landmark_slots:
                 scores = surprise + self.landmark_scores(h).detach()
                 top = torch.topk(scores, cfg.ring_landmark_slots,
@@ -842,6 +844,17 @@ if _HAS_TORCH:
                     B, 1, T, injected.shape[1], dtype=torch.bool,
                     device=x.device)
                 mask = torch.cat([mask, inj_mask], dim=3)
+            if slice_indices is not None and not bidirectional:
+                # LossSlice attention Q/O slicing: queries/output only
+                # for supervised+replay rows; K/V full (context).
+                idx = torch.as_tensor(slice_indices, device=x.device)
+                q_s = q[:, :, idx, :]
+                mask_s = mask[:, :, idx, :]
+                attended = self._attend(q_s, k_full, v_full, mask_s)
+                gated = attended * torch.sigmoid(self.gate_proj(h[:, idx]))
+                out = x.clone()
+                out[:, idx] = x[:, idx] + self.o_proj(gated)
+                return out
             attended = self._attend(q, k_full, v_full, mask)
             gated = attended * torch.sigmoid(self.gate_proj(h))
             return x + self.o_proj(gated)
@@ -1026,7 +1039,8 @@ if _HAS_TORCH:
         def forward(self, input_ids=None, *, inputs_embeds=None,
                     n_passes: Optional[int] = None, adaptive: bool = False,
                     states=None, labels=None, return_aux: bool = False,
-                    return_logits: bool = True, injected_embeds=None):
+                    return_logits: bool = True, injected_embeds=None,
+                    mode: str = "causal"):
             cfg = self.cfg
             if inputs_embeds is None:
                 if input_ids is None:
@@ -1035,7 +1049,8 @@ if _HAS_TORCH:
             else:
                 x = inputs_embeds
             anchor = x
-            ctx = {"token_ids": input_ids, "record_history": True}
+            ctx = {"token_ids": input_ids, "record_history": True,
+                   "bidirectional": mode == "block_bidirectional"}
             if labels is not None and getattr(cfg, "lossslice", True):
                 from .lossslice import decide as _ls_decide
                 _decision = _ls_decide(
@@ -1090,7 +1105,9 @@ if _HAS_TORCH:
             x = self.attention(
                 x, surprise=surprise,
                 injected=injected_embeds if cfg.bm25_ring_injection
-                else None)
+                else None,
+                bidirectional=ctx.get("bidirectional", False),
+                slice_indices=ctx.get("lossslice_indices"))
             hidden = self.final_norm(x)
             # Training passes return_logits=False so chunked CE never
             # materializes full [B*T, vocab] logits at all.

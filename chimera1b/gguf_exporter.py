@@ -237,6 +237,11 @@ def export_unrolled(state_dict: Mapping[str, object], cfg: ChimeraConfig,
         "looped-chimera.vocab_size": cfg.vocab_size,
         "looped-chimera.moe_expert_count": cfg.n_routed_experts,
         "looped-chimera.moe_expert_used_count": cfg.moe_top_k,
+        "looped-chimera.generation_mode": getattr(
+            cfg, "generation_mode", "autoregressive"),
+        "looped-chimera.dual_mode_shared_weights": True,
+        "looped-chimera.live_consolidation": bool(
+            getattr(cfg, "live_consolidation", False)),
         "looped-chimera.moe_intermediate_size": cfg.moe_inter,
         "looped-chimera.attention.head_count": cfg.attn_q_heads,
         "looped-chimera.attention.head_count_kv": cfg.attn_kv_heads,
