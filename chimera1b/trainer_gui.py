@@ -715,3 +715,19 @@ def main() -> None:  # pragma: no cover - requires a display
 
 if __name__ == "__main__":
     main()
+
+
+def render_media_panel(settings: GuiSettings, chimera_hidden,
+                       output_dir: str = "renders") -> dict:
+    """In-app GUI media integration: lazy-load MediaDiT, render with
+    ToMe/cache, stream frames direct-to-disk, unload after."""
+    if not settings.media_render:
+        return {"rendered": False, "reason": "media_render disabled"}
+    from .media_dit import MediaDiT
+    model = MediaDiT()
+    frames = model.sample(
+        chimera_hidden, stream_dir=output_dir
+        if settings.media_stream_to_disk else None)
+    del model  # lazy unload, weights back to RAM/disk
+    return {"rendered": True, "frames_shape": tuple(frames.shape),
+            "output_dir": output_dir}

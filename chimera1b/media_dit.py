@@ -91,16 +91,62 @@ if HAS_TORCH:
                 dim, latent_channels, (1, patch, patch),
                 stride=(1, patch, patch))
 
-        def forward(self, latent, t, chimera_hidden):
-            # latent (B,C,T,H,W); t (B,); velocity prediction
-            x = self.patch_in(latent)  # (B,D,T,H',W')
+        def forward(self, latent, t, chimera_hidden, tome_ratio=0.4,
+                    feature_cache=None, return_hidden=False):
+            # latent (B,C,T,H,W); ToMe merge in middle blocks,
+            # DeepCache reuse of middle-block output across steps.
+            x = self.patch_in(latent)
             B, D, T, H, W = x.shape
             x = x.permute(0, 2, 3, 4, 1).reshape(B, T, H * W, D)
             x = x + self.time_embed(t.float().view(B, 1)).view(B, 1, 1, D)
-            for block in self.blocks:
-                x = block(x, chimera_hidden)
-            x = x.reshape(B, T, H, W, D).permute(0, 4, 1, 2, 3)
-            return self.out(x)
+            mid = len(self.blocks) // 2
+            hidden_mid = None
+            for i, block in enumerate(self.blocks):
+                if i == mid and feature_cache is not None:
+                    cached, hit = feature_cache.get_or_compute(
+                        x.detach().cpu().numpy(),
+                        lambda _x: None)
+                    if hit and cached is not None:
+                        x = cached.to(x.device)
+                        hidden_mid = x
+                        continue
+                if i == mid and tome_ratio:
+                    x = self._tome_block(block, x, chimera_hidden,
+                                         tome_ratio)
+                else:
+                    x = block(x, chimera_hidden)
+                if i == mid:
+                    hidden_mid = x
+                    if feature_cache is not None:
+                        feature_cache.cached = x.detach()
+                        feature_cache.last_input = x.detach().cpu().numpy()
+            out = self.out(
+                x.reshape(B, T, H, W, D).permute(0, 4, 1, 2, 3))
+            return (out, hidden_mid) if return_hidden else out
+
+        def _tome_block(self, block, x, cond, ratio):
+            # Merge similar tokens per frame, run block, unmerge.
+            from .media_efficiency import tome_merge, tome_unmerge
+            B, T, N, D = x.shape
+            merged_frames, restores = [], []
+            for b in range(B):
+                for t_idx in range(T):
+                    merged, restore, _ = tome_merge(
+                        x[b, t_idx].detach().cpu().numpy(), ratio)
+                    merged_frames.append(torch.tensor(
+                        merged, dtype=x.dtype, device=x.device))
+                    restores.append(restore)
+            keep = merged_frames[0].shape[0]
+            merged_x = torch.stack(merged_frames).reshape(B, T, keep, D)
+            merged_x = block(merged_x, cond)
+            out = torch.empty_like(x)
+            idx = 0
+            for b in range(B):
+                for t_idx in range(T):
+                    out[b, t_idx] = merged_x[b, t_idx][
+                        torch.tensor(restores[idx], device=x.device)]
+                    idx += 1
+            return out
 
         def rectified_flow_loss(self, latent_clean, chimera_hidden):
             noise = torch.randn_like(latent_clean)
@@ -108,20 +154,41 @@ if HAS_TORCH:
                            device=latent_clean.device)
             view = t.view(-1, 1, 1, 1, 1)
             interpolated = (1 - view) * noise + view * latent_clean
-            velocity = self(interpolated, t, chimera_hidden)
-            return F.mse_loss(velocity, latent_clean - noise)
+            velocity, hidden = self(interpolated, t, chimera_hidden,
+                                    return_hidden=True)
+            loss = F.mse_loss(velocity, latent_clean - noise)
+            # REPA: align middle hidden to Chimera patch embeddings.
+            if chimera_hidden is not None and hidden is not None:
+                h = hidden.mean(dim=(1, 2))  # (B,D)
+                target = chimera_hidden.mean(dim=1)[:, :h.shape[1]] \
+                    if chimera_hidden.dim() == 3 else chimera_hidden
+                if target.shape[-1] == h.shape[-1]:
+                    loss = loss + 0.5 * (1 - F.cosine_similarity(
+                        h, target.float(), dim=-1).mean())
+            return loss
 
         @torch.no_grad()
         def sample(self, chimera_hidden, frames: int = 16,
                    height: int = 64, width: int = 64, steps: int = 4,
-                   latent_channels: int = 16):
+                   latent_channels: int = 16, stream_dir: str = None):
+            from .media_efficiency import FeatureCache, DiskFrameStreamer
             device = chimera_hidden.device
+            cache = FeatureCache()
             latent = torch.randn(1, latent_channels, frames, height,
                                  width, device=device)
             for i in range(steps):
                 t = torch.tensor([i / steps], device=device)
-                latent = latent + self(latent, t, chimera_hidden) / steps
-            return self.vae.decode(latent)
+                latent = latent + self(
+                    latent, t, chimera_hidden,
+                    feature_cache=cache) / steps
+            decoded = self.vae.decode(latent)
+            if stream_dir:
+                streamer = DiskFrameStreamer(stream_dir)
+                for f in range(decoded.shape[2]):
+                    streamer.write_frame(
+                        decoded[0, :, f].detach().cpu().numpy())
+                streamer.finish()
+            return decoded
 
     def count_media_params(dim: int = 1024, depth: int = 24) -> int:
         model = MediaDiT(dim=dim, depth=depth)

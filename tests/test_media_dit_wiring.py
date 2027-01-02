@@ -58,3 +58,24 @@ class TestMediaAdditions(unittest.TestCase):
         self.assertEqual(MicroRefiner(16)(img).shape, img.shape)
         self.assertGreaterEqual(
             float(spatial_frequency_loss(img, img)), 0.0)
+
+class TestIntegratedEfficiency(unittest.TestCase):
+    @unittest.skipUnless(HAS_TORCH, "torch")
+    def test_tome_cache_repa_stream(self):
+        import tempfile
+        from chimera1b.media_dit import MediaDiT
+        from chimera1b.media_efficiency import FeatureCache
+        model = MediaDiT(dim=64, depth=2, latent_channels=8, cond_dim=64)
+        latent = torch.randn(1, 8, 2, 8, 8)
+        cond = torch.randn(1, 4, 64)
+        out = model(latent, torch.tensor([0.5]), cond, tome_ratio=0.4,
+                    feature_cache=FeatureCache())
+        self.assertEqual(out.shape, latent.shape)
+        loss = model.rectified_flow_loss(latent, cond)
+        loss.backward()
+        with tempfile.TemporaryDirectory() as d:
+            frames = model.sample(cond, frames=2, height=8, width=8,
+                                  steps=2, latent_channels=8,
+                                  stream_dir=d)
+            import os
+            self.assertTrue(os.path.exists(os.path.join(d, "manifest.txt")))
