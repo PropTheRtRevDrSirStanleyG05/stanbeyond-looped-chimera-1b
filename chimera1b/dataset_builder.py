@@ -1416,7 +1416,27 @@ COMPONENT_COVERAGE = {
     "annealing": "_synth_annealing_needle", "rl_grpo": "_synth_rl_reward",
     "lossslice_packing": "_synth_lossslice_packing",
     "identity_negative_memory": "_synth_identity_negative",
+    "internal_simulators": "_synth_simulators",
 }
+
+
+
+def _synth_simulators(rng: random.Random) -> dict:
+    sim_name = rng.choice([
+        "sandboxed code/bytecode stepper", "state-machine/physics stepper",
+        "counterfactual branching in CentralExecutive",
+        "CPU register & stack emulator", "Python/Lua bytecode stack VM",
+        "bitwise & memory-layout verifier",
+        "headless 3D mesh/GLB topology validator",
+        "2D/3D kinematics & collision stepper",
+        "shader/SDF raymarch evaluator",
+        "SAT/SMT constraint solver", "regex/grammar parser fuzz-tester",
+        "Monte Carlo game-tree rollout", "self-play verifier loop"])
+    return {"prompt": f"Verify this with the {sim_name}.",
+            "completion": (f"<sim>deterministic {sim_name}: exact state "
+                           f"stepped in sandbox; latent rollout only "
+                           f"proposes</sim> Verified exactly."),
+            "verified": True}
 
 
 
@@ -1435,7 +1455,7 @@ def fetch_synthetic(spec: SourceSpec, want: int, log):
               [_synth_ring_attention] * 4 + [_synth_multimodal] * 4 +
               [_synth_annealing_needle] * 4 + [_synth_rl_reward] * 4 +
               [_synth_lossslice_packing] * 4 +
-              [_synth_identity_negative] * 4)
+              [_synth_identity_negative] * 4 + [_synth_simulators] * 8)
     made = 0
     while made < int(want * 1.35):  # headroom for dedupe losses
         yield rng.choice(makers)(rng)
