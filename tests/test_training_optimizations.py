@@ -119,7 +119,7 @@ class TestTrainConfigAxes(unittest.TestCase):
         cfg = TrainConfig()
         self.assertEqual(cfg.optimizer, "apollo_mini+lomo")
         self.assertFalse(cfg.fused)
-        self.assertEqual(cfg.activation_checkpoint, "cpu_offload")
+        self.assertEqual(cfg.activation_checkpoint, "auto")
         self.assertTrue(cfg.use_chunked_ce)
         self.assertFalse(cfg.use_liger)
 

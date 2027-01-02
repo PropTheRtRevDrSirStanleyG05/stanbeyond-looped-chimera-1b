@@ -420,7 +420,7 @@ def vram_accounting(cfg: Optional[ChimeraConfig] = None,
     elif rule == "adamw8bit":
         optimizer_state = trainable * 2  # 2x int8 moments, if resident
         projection = 0
-    if rule in ("galore", "apollo"):
+    if rule in ("galore","apollo","galore2","apollo_mini"):
         optimizer_state = 0
         projection = 0
         for name, shape, tr in shapes:
@@ -766,7 +766,7 @@ if _HAS_TORCH:
                          momentum: float = 0.0):
         """Construct the per-parameter update rule for either execution
         mode.  ``lomo`` is accepted as the legacy SGD rule name."""
-        if rule in ("galore", "apollo"):
+        if rule in ("galore","apollo","galore2","apollo_mini"):
             cls = _GaLoreCore if rule == "galore" else _ApolloCore
             return cls(rank=rank, update_proj_gap=update_proj_gap,
                        scale=scale, betas=betas, eps=eps,
