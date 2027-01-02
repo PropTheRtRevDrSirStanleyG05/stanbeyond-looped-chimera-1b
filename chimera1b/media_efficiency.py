@@ -120,13 +120,20 @@ class DiskFrameStreamer:
         import shutil, subprocess
         frames = [np.asarray(f) for f in frames]
         path = os.path.join(self.directory, "render.mp4")
-        if not shutil.which("ffmpeg") or not frames:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            try:
+                import imageio_ffmpeg
+                ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+            except Exception:
+                ffmpeg = None
+        if not ffmpeg or not frames:
             for f in frames:
                 self.write_frame(f)
             return self.finish()["manifest"]
         h, w = frames[0].shape[-2], frames[0].shape[-1]
         proc = subprocess.Popen(
-            ["ffmpeg", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+            [ffmpeg, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
              "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
              "-pix_fmt", "yuv420p", path],
             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,

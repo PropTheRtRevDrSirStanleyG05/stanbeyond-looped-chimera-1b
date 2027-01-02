@@ -18,6 +18,7 @@ train = ["torch>=2.2", "bitsandbytes>=0.43"]
 dataset-download = ["huggingface_hub", "datasets"]
 liger = ["liger-kernel"]
 translator = ["argostranslate>=1.9"]  # offline code-safe translator
+media = ["imageio-ffmpeg>=0.5"]  # bundled ffmpeg binary for mp4
 
 [project.scripts]
 chimera1b-trainer-gui = "chimera1b.trainer_gui:main"
