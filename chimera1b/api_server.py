@@ -42,6 +42,7 @@ class Engine:
                  executive_path: Optional[str] = None,
                  live_plasticity: bool = False,
                  generation_mode: str = "autoregressive",
+                 grammar_mode: str | None = None,
                  live_consolidation: bool = False,
                  identity_dir: Optional[str] = "identity",
                  auto_seed: bool = True):
@@ -53,6 +54,7 @@ class Engine:
         self.translator = Translator(mode=translator_mode)
         self.plasticity = PlasticityController(enabled=live_plasticity)
         self.generation_mode = generation_mode
+        self.grammar_mode = grammar_mode
         from .consolidation import ConsolidationBridge, ConsolidationConfig
         self.consolidation = ConsolidationBridge(
             ConsolidationConfig(enabled=live_consolidation))
@@ -170,6 +172,7 @@ class Engine:
                                     "ar_diffusion_repair"):
             return self._generate_diffusion(prompt, max_tokens, ids)
         out_ids = generate(self._model, ids, max_new_tokens=max_tokens,
+                           grammar_mode=self.grammar_mode,
                            n_passes=suggested_loops, adaptive=False,
                            eos_id=EOS,
                            injected_embeds=self._recall_embeds(recall_hits))
@@ -220,6 +223,15 @@ class Engine:
                 verified=verified))
         return {"applied": any(e.get("applied") for e in events),
                 "events": len(events)}
+
+    def _world_model_report(self, text: str) -> dict:
+        from .world_model import tree_sim
+        if "<tree_sim>" in text or "<sim>" in text:
+            best, stats = tree_sim(["verify", "revise"],
+                                   lambda a: 1.0 if a == "verify" else 0.5,
+                                   simulations=16)
+            return {"tree_sim_best": best, "branches": stats}
+        return {"tree_sim_best": None}
 
     def chat(self, messages: list[dict], max_tokens: int = 512,
              language: Optional[str] = None) -> dict:
@@ -283,7 +295,8 @@ class Engine:
                 "live_plasticity": self.plasticity.enabled,
                 "plasticity": plasticity_report,
                 "generation_mode": self.generation_mode,
-                "consolidation": consolidation_report}
+                "consolidation": consolidation_report,
+                "world_model": self._world_model_report(final)}
 
 
 def handle_request(engine: Engine, method: str, path: str,

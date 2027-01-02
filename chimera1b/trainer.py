@@ -543,6 +543,16 @@ class Trainer:
         sequences = pack_sequences(records, self.tokenizer, cfg.seq_len,
                                    seed=cfg.seed,
                                    verified_upweight=cfg.verified_upweight)
+        if cfg.auto_detect_optimal:
+            from .auto_config import solve as _auto_solve
+            auto = _auto_solve(self.model_cfg)
+            cfg.low_rank_rank = auto.low_rank_rank
+            cfg.tbptt_chunk = auto.tbptt_chunk
+            cfg.grad_accum = auto.grad_accum
+            self.on_log({"event": "auto_detect_optimal",
+                         "rank": auto.low_rank_rank,
+                         "tbptt": auto.tbptt_chunk,
+                         "reasons": getattr(auto, "reasons", [])})
         optimizer, opt_name = make_optimizer(self.model, cfg)
         os.makedirs(cfg.output_dir, exist_ok=True)
         self.model.train()
@@ -557,6 +567,16 @@ class Trainer:
                          estimate["total_resident_gb"]})
         while step < cfg.max_steps and not self.should_stop():
             lr = lr_at_step(step, cfg)
+            # Automatic annealing (final 10%) + branch-dropout gate.
+            from .auto_phases import AnnealingPlan
+            from .mtp_grammar import BranchDropoutSchedule
+            anneal = AnnealingPlan(
+                total_steps=cfg.max_steps,
+                start_step=int(cfg.max_steps * 0.9))
+            if cfg.auto_annealing and anneal.active(step):
+                lr = anneal.lr_at(step)
+            aux_scale = BranchDropoutSchedule().aux_scale(
+                step, cfg.max_steps)
             if cfg.fused:
                 # LR schedule advances once per optimizer step; hooks
                 # apply updates during the backwards below.
@@ -629,6 +649,8 @@ class Trainer:
                 "lm_loss": accum_lm / denom,
                 "jepa_loss": accum_jepa / denom,
                 "mtp_loss": accum_mtp / denom,
+                "aux_scale": aux_scale,
+                "annealing": bool(cfg.auto_annealing and anneal.active(step)),
                 "ponder": accum_ponder / denom,
                 "lr": lr, "grad_norm": float(grad_norm),
                 "optimizer": opt_name, "device": self.device,
