@@ -82,7 +82,7 @@ class TestVramAccounting(unittest.TestCase):
 
     def test_recommended_and_combo_totals_well_below_8gb(self):
         default = TrainConfig().vram_estimate()
-        self.assertEqual(default["optimizer"], "galore")
+        self.assertEqual(default["optimizer"], "apollo_mini")
         self.assertLess(default["total_resident_gb"], 6.0)
         combo = vram_accounting(optimizer="galore", rank=128,
                                 fused_backward=True)
